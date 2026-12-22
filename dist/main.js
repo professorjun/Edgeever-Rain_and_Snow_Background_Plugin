@@ -1,0 +1,3147 @@
+/*
+ * EdgeEver Liquid Glass Appearance Plugin (MIT License)
+ * Optical refraction adapted from glassy-liquid (MIT, Copyright (c) 2026 thirtynine),
+ * rdev/liquid-glass-react (MIT), and shuding/liquid-glass (MIT).
+ */
+
+// src/optics.ts
+var DEFAULT_OPTICS = {
+  profile: "squircle",
+  ior: 1.5,
+  thickness: 1,
+  float: 0.55
+};
+var clamp = (v, min, max) => v < min ? min : v > max ? max : v;
+function surfaceHeight(profile, t) {
+  const x = clamp(t, 0, 1);
+  if (profile === "flat") return 1;
+  if (profile === "convex") return Math.sqrt(1 - (1 - x) * (1 - x));
+  return Math.pow(1 - Math.pow(1 - x, 4), 0.25);
+}
+function rayDisplacement(config, t) {
+  if (config.profile === "flat") return 0;
+  const h = 1e-4;
+  const a = Math.max(0, t - h);
+  const b = Math.min(1, t + h);
+  const slope = config.thickness * (surfaceHeight(config.profile, b) - surfaceHeight(config.profile, a)) / (b - a);
+  const alpha = Math.atan(Math.abs(slope));
+  const sinT = Math.sin(alpha) / config.ior;
+  const theta = Math.asin(clamp(sinT, -1, 1));
+  const deviation = alpha - theta;
+  const height = config.float + config.thickness * surfaceHeight(config.profile, t);
+  return Math.sign(slope) * height * Math.tan(deviation);
+}
+var profileCache = /* @__PURE__ */ new Map();
+function buildProfileTable(config = DEFAULT_OPTICS, samples = 256) {
+  const key = `${config.profile}|${config.ior}|${config.thickness}|${config.float}|${samples}`;
+  const cached = profileCache.get(key);
+  if (cached) return cached;
+  const raw = new Float32Array(samples);
+  let peak = 0;
+  for (let i = 0; i < samples; i++) {
+    const t = (i + 0.5) / samples;
+    const v = rayDisplacement(config, t);
+    raw[i] = v;
+    peak = Math.max(peak, Math.abs(v));
+  }
+  const values = new Float32Array(samples);
+  if (peak > 0) {
+    for (let i = 0; i < samples; i++) values[i] = raw[i] / peak;
+  }
+  values[samples - 1] = 0;
+  const table = { values, peak };
+  profileCache.set(key, table);
+  return table;
+}
+function sampleProfile(table, t) {
+  if (t >= 1) return 0;
+  const n = table.values.length;
+  const x = clamp(t, 0, 1) * n - 0.5;
+  if (x <= 0) return table.values[0];
+  const i = Math.floor(x);
+  const f = x - i;
+  const a = table.values[i];
+  const b = i + 1 < n ? table.values[i + 1] : 0;
+  return a + (b - a) * f;
+}
+function computeShapeMetrics(width, height, radiusPx, desiredBezelPx) {
+  const w = Math.max(16, Math.round(width));
+  const h = Math.max(16, Math.round(height));
+  const maxR = Math.min(w, h) / 2;
+  const radius = clamp(radiusPx, 0, maxR);
+  const maxBezel = Math.min(24, Math.min(w, h) * 0.42);
+  const bezel = clamp(desiredBezelPx, Math.min(8, maxBezel), maxBezel);
+  const k = Math.max(radius, bezel);
+  return {
+    width: w,
+    height: h,
+    radius,
+    bezel,
+    kx: Math.min(k, w / 2),
+    ky: Math.min(k, h / 2)
+  };
+}
+function cornerField(x, y, kx, ky, r, out) {
+  const px = kx - x;
+  const py = ky - y;
+  const qx = px - (kx - r);
+  const qy = py - (ky - r);
+  if (qx > 0 && qy > 0) {
+    const len = Math.hypot(qx, qy);
+    out.depth = r - len;
+    out.nx = -qx / len;
+    out.ny = -qy / len;
+  } else if (qx > qy) {
+    out.depth = r - qx;
+    out.nx = -1;
+    out.ny = 0;
+  } else {
+    out.depth = r - qy;
+    out.nx = 0;
+    out.ny = -1;
+  }
+  if (!Number.isFinite(out.nx) || !Number.isFinite(out.ny)) {
+    out.nx = -Math.SQRT1_2;
+    out.ny = -Math.SQRT1_2;
+  }
+  return out;
+}
+function sliceLayout(m) {
+  const { width: w, height: h, kx, ky } = m;
+  const slices = [
+    { key: "tl", x: 0, y: 0, width: kx, height: ky },
+    { key: "tr", x: w - kx, y: 0, width: kx, height: ky },
+    { key: "bl", x: 0, y: h - ky, width: kx, height: ky },
+    { key: "br", x: w - kx, y: h - ky, width: kx, height: ky }
+  ];
+  const ew = w - 2 * kx;
+  const eh = h - 2 * ky;
+  if (ew > 0.25) {
+    slices.push({ key: "t", x: kx, y: 0, width: ew, height: ky });
+    slices.push({ key: "b", x: kx, y: h - ky, width: ew, height: ky });
+  }
+  if (eh > 0.25) {
+    slices.push({ key: "l", x: 0, y: ky, width: kx, height: eh });
+    slices.push({ key: "r", x: w - kx, y: ky, width: kx, height: eh });
+  }
+  return slices;
+}
+var crcTable;
+function crc32(bytes, start, end) {
+  if (!crcTable) {
+    crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c2 = n;
+      for (let k = 0; k < 8; k++) c2 = c2 & 1 ? 3988292384 ^ c2 >>> 1 : c2 >>> 1;
+      crcTable[n] = c2 >>> 0;
+    }
+  }
+  let c = 4294967295;
+  for (let i = start; i < end; i++) c = crcTable[(c ^ bytes[i]) & 255] ^ c >>> 8;
+  return (c ^ 4294967295) >>> 0;
+}
+function adler32(bytes) {
+  let a = 1;
+  let b = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    a = (a + bytes[i]) % 65521;
+    b = (b + a) % 65521;
+  }
+  return (b << 16 | a) >>> 0;
+}
+function encodePng(width, height, rgba) {
+  const stride = width * 4;
+  const raw = new Uint8Array((stride + 1) * height);
+  for (let y = 0; y < height; y++) {
+    raw[y * (stride + 1)] = 0;
+    raw.set(rgba.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1);
+  }
+  const blocks = Math.max(1, Math.ceil(raw.length / 65535));
+  const zlib = new Uint8Array(2 + raw.length + blocks * 5 + 4);
+  zlib[0] = 120;
+  zlib[1] = 1;
+  let o = 2;
+  for (let i = 0; i < blocks; i++) {
+    const start = i * 65535;
+    const len = Math.min(65535, raw.length - start);
+    zlib[o++] = i === blocks - 1 ? 1 : 0;
+    zlib[o++] = len & 255;
+    zlib[o++] = len >>> 8 & 255;
+    zlib[o++] = ~len & 255;
+    zlib[o++] = ~len >>> 8 & 255;
+    zlib.set(raw.subarray(start, start + len), o);
+    o += len;
+  }
+  const ad = adler32(raw);
+  zlib[o++] = ad >>> 24 & 255;
+  zlib[o++] = ad >>> 16 & 255;
+  zlib[o++] = ad >>> 8 & 255;
+  zlib[o] = ad & 255;
+  const ihdr = new Uint8Array(13);
+  const dv = new DataView(ihdr.buffer);
+  dv.setUint32(0, width);
+  dv.setUint32(4, height);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  const chunks = [
+    ["IHDR", ihdr],
+    ["IDAT", zlib],
+    ["IEND", new Uint8Array(0)]
+  ];
+  let total = 8;
+  for (const [, data] of chunks) total += 12 + data.length;
+  const png = new Uint8Array(total);
+  png.set([137, 80, 78, 71, 13, 10, 26, 10], 0);
+  let p = 8;
+  const view = new DataView(png.buffer);
+  for (const [type, data] of chunks) {
+    view.setUint32(p, data.length);
+    for (let i = 0; i < 4; i++) png[p + 4 + i] = type.charCodeAt(i);
+    png.set(data, p + 8);
+    view.setUint32(p + 8 + data.length, crc32(png, p + 4, p + 8 + data.length));
+    p += 12 + data.length;
+  }
+  return png;
+}
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunk = 32768;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + chunk)));
+  }
+  if (typeof btoa === "function") return btoa(binary);
+  return Buffer.from(bytes).toString("base64");
+}
+function pngDataUrl(width, height, rgba) {
+  return `data:image/png;base64,${bytesToBase64(encodePng(width, height, rgba))}`;
+}
+var displacementCache = /* @__PURE__ */ new Map();
+var encodeChannel = (v) => clamp(Math.round(127.5 + v * 127.5), 0, 255);
+var quantize = (v) => Math.round(v * 2) / 2;
+function buildDisplacementSet(m, dpr, optics = DEFAULT_OPTICS) {
+  const r = quantize(m.radius);
+  const b = quantize(m.bezel);
+  const kx = quantize(m.kx);
+  const ky = quantize(m.ky);
+  const d = clamp(Math.round(dpr * 2) / 2, 1, 2);
+  const key = `${r}|${b}|${kx}|${ky}|${d}|${optics.profile}|${optics.ior}`;
+  const cached = displacementCache.get(key);
+  if (cached) return cached;
+  const table = buildProfileTable(optics);
+  const cw = Math.max(1, Math.ceil(kx * d));
+  const ch = Math.max(1, Math.ceil(ky * d));
+  const sample = { depth: 0, nx: 0, ny: 0 };
+  const magAt = (depth) => b <= 0 ? 0 : sampleProfile(table, Math.max(0, depth) / b);
+  const renderCorner = (flipX, flipY) => {
+    const px = new Uint8ClampedArray(cw * ch * 4);
+    for (let j = 0; j < ch; j++) {
+      const ty = flipY ? ch - 1 - j : j;
+      const y = Math.min(ky, (ty + 0.5) / d);
+      for (let i = 0; i < cw; i++) {
+        const tx = flipX ? cw - 1 - i : i;
+        const x = Math.min(kx, (tx + 0.5) / d);
+        cornerField(x, y, kx, ky, r, sample);
+        const mag = magAt(sample.depth);
+        const vx = -sample.nx * mag * (flipX ? -1 : 1);
+        const vy = -sample.ny * mag * (flipY ? -1 : 1);
+        const o = (j * cw + i) * 4;
+        px[o] = encodeChannel(vx);
+        px[o + 1] = encodeChannel(vy);
+        px[o + 2] = 128;
+        px[o + 3] = 255;
+      }
+    }
+    return { url: pngDataUrl(cw, ch, px), width: cw, height: ch };
+  };
+  const renderEdge = (side) => {
+    const horizontal = side === "t" || side === "b";
+    const len = horizontal ? ch : cw;
+    const w = horizontal ? 2 : cw;
+    const h = horizontal ? ch : 2;
+    const px = new Uint8ClampedArray(w * h * 4);
+    for (let k = 0; k < len; k++) {
+      const depth = (k + 0.5) / d;
+      const mag = magAt(depth);
+      const v = side === "t" || side === "l" ? mag : -mag;
+      for (let s = 0; s < 2; s++) {
+        const idx = side === "t" || side === "l" ? k : len - 1 - k;
+        const i = horizontal ? s : idx;
+        const j = horizontal ? idx : s;
+        const o = (j * w + i) * 4;
+        px[o] = encodeChannel(horizontal ? 0 : v);
+        px[o + 1] = encodeChannel(horizontal ? v : 0);
+        px[o + 2] = 128;
+        px[o + 3] = 255;
+      }
+    }
+    return { url: pngDataUrl(w, h, px), width: w, height: h };
+  };
+  const set = {
+    tl: renderCorner(false, false),
+    tr: renderCorner(true, false),
+    bl: renderCorner(false, true),
+    br: renderCorner(true, true),
+    t: renderEdge("t"),
+    b: renderEdge("b"),
+    l: renderEdge("l"),
+    r: renderEdge("r")
+  };
+  if (displacementCache.size > 96) displacementCache.clear();
+  displacementCache.set(key, set);
+  return set;
+}
+
+// src/background-manager.ts
+var STORAGE_KEY = "custom_background_v1";
+var FALLBACK_LS_KEY = "ee_lg_custom_background_v1";
+var DEFAULT_CUSTOM_BG = {
+  src: null,
+  fit: "cover",
+  dim: 0,
+  fileName: null
+};
+function isAllowedBackgroundSrc(raw) {
+  if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(raw)) return true;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+function normalizeCustomBg(raw) {
+  if (!raw || typeof raw !== "object") return { ...DEFAULT_CUSTOM_BG };
+  const obj = raw;
+  const trimmedSrc = typeof obj.src === "string" ? obj.src.trim() : "";
+  const src = trimmedSrc && isAllowedBackgroundSrc(trimmedSrc) ? trimmedSrc : null;
+  const fit = obj.fit === "contain" ? "contain" : "cover";
+  const dim = typeof obj.dim === "number" && Number.isFinite(obj.dim) ? clamp(Math.round(obj.dim), 0, 65) : 0;
+  const fileName = typeof obj.fileName === "string" && obj.fileName.trim() ? obj.fileName.trim() : null;
+  return { src, fit, dim, fileName };
+}
+async function loadCustomBackground(context) {
+  if (context.storage) {
+    try {
+      const saved = await context.storage.get(STORAGE_KEY);
+      if (saved) return normalizeCustomBg(saved);
+    } catch {
+    }
+  }
+  if (typeof localStorage !== "undefined") {
+    try {
+      const raw = localStorage.getItem(FALLBACK_LS_KEY);
+      if (raw) return normalizeCustomBg(JSON.parse(raw));
+    } catch {
+    }
+  }
+  return { ...DEFAULT_CUSTOM_BG };
+}
+async function saveCustomBackground(context, config) {
+  const normalized = normalizeCustomBg(config);
+  let storedPrimary = false;
+  let storedFallback = false;
+  if (context.storage) {
+    try {
+      if (normalized.src) await context.storage.set(STORAGE_KEY, normalized);
+      else await context.storage.remove(STORAGE_KEY);
+      storedPrimary = true;
+    } catch {
+      try {
+        await context.storage.remove(STORAGE_KEY);
+      } catch {
+      }
+    }
+  }
+  if (typeof localStorage !== "undefined") {
+    try {
+      if (normalized.src) localStorage.setItem(FALLBACK_LS_KEY, JSON.stringify(normalized));
+      else localStorage.removeItem(FALLBACK_LS_KEY);
+      storedFallback = true;
+    } catch {
+    }
+  }
+  if (normalized.src && !storedPrimary && !storedFallback) {
+    throw new Error("\u56FE\u7247\u4F53\u79EF\u8D85\u8FC7\u6D4F\u89C8\u5668\u672C\u5730\u5B58\u50A8\u4E0A\u9650\uFF0C\u8BF7\u6362\u4E00\u5F20\u8F83\u5C0F\u7684\u56FE\u7247\u6216\u6539\u7528\u56FE\u7247\u94FE\u63A5\u3002");
+  }
+}
+var MAX_DATA_URL_CHARS = 9e5;
+function compressImageFileToDataUrl(file, maxDimension = 2048) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("\u65E0\u6CD5\u8BFB\u53D6\u6240\u9009\u56FE\u7247\u6587\u4EF6\u3002"));
+    reader.onload = () => {
+      const dataUrl = String(reader.result || "");
+      const img = new Image();
+      img.onerror = () => reject(new Error("\u6240\u9009\u6587\u4EF6\u4E0D\u662F\u6709\u6548\u7684\u56FE\u7247\u683C\u5F0F\u3002"));
+      img.onload = () => {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (!w || !h) {
+          resolve(dataUrl);
+          return;
+        }
+        const safeMax = Number.isFinite(maxDimension) && maxDimension > 0 ? maxDimension : 2048;
+        const encodeAt = (limit, quality) => {
+          const scale = Math.min(1, limit / Math.max(w, h));
+          const tw = Math.max(1, Math.round(w * scale));
+          const th = Math.max(1, Math.round(h * scale));
+          const canvas = document.createElement("canvas");
+          canvas.width = tw;
+          canvas.height = th;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return null;
+          ctx.drawImage(img, 0, 0, tw, th);
+          const webp = canvas.toDataURL("image/webp", quality);
+          if (webp.startsWith("data:image/webp")) return webp;
+          return canvas.toDataURL("image/jpeg", quality);
+        };
+        const steps = [
+          [safeMax, 0.85],
+          [Math.min(safeMax, 1440), 0.78],
+          [Math.min(safeMax, 1080), 0.7]
+        ];
+        let best = dataUrl;
+        for (const [limit, q] of steps) {
+          const encoded = encodeAt(limit, q);
+          if (encoded === null) break;
+          best = encoded;
+          if (best.length <= MAX_DATA_URL_CHARS) break;
+        }
+        resolve(best);
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+var CustomBackgroundLayer = class {
+  doc;
+  root = null;
+  imgEl = null;
+  scrimEl = null;
+  config;
+  constructor(doc, config) {
+    this.doc = doc;
+    this.config = config;
+  }
+  start() {
+    if (this.root?.isConnected) return;
+    const root = this.doc.createElement("div");
+    root.id = "edgeever-liquid-glass-custom-bg";
+    root.setAttribute("aria-hidden", "true");
+    root.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:0;overflow:hidden;";
+    const img = this.doc.createElement("img");
+    img.alt = "";
+    img.decoding = "async";
+    img.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none;user-select:none;";
+    const scrim = this.doc.createElement("div");
+    scrim.style.cssText = "position:absolute;inset:0;pointer-events:none;";
+    root.append(img, scrim);
+    (this.doc.body ?? this.doc.documentElement).prepend(root);
+    this.root = root;
+    this.imgEl = img;
+    this.scrimEl = scrim;
+    this.apply();
+  }
+  update(config) {
+    this.config = normalizeCustomBg(config);
+    if (!this.root || !this.root.isConnected) {
+      this.start();
+      return;
+    }
+    this.apply();
+  }
+  reassert() {
+    if (!this.root || !this.root.isConnected) {
+      this.start();
+      return;
+    }
+    this.apply();
+  }
+  apply() {
+    if (!this.root || !this.imgEl || !this.scrimEl) return;
+    const hasSrc = Boolean(this.config.src);
+    this.doc.documentElement.setAttribute("data-ee-lg-has-bg", hasSrc ? "true" : "false");
+    if (hasSrc && this.config.src) {
+      if (this.imgEl.getAttribute("src") !== this.config.src) {
+        this.imgEl.src = this.config.src;
+      }
+      this.imgEl.style.display = "block";
+      this.imgEl.style.objectFit = this.config.fit;
+      this.scrimEl.style.background = this.config.dim > 0 ? `rgba(0, 0, 0, ${(this.config.dim / 100).toFixed(2)})` : "transparent";
+    } else {
+      this.imgEl.removeAttribute("src");
+      this.imgEl.style.display = "none";
+      this.scrimEl.style.background = "transparent";
+    }
+  }
+  dispose() {
+    this.doc.documentElement.removeAttribute("data-ee-lg-has-bg");
+    this.root?.remove();
+    this.root = null;
+    this.imgEl = null;
+    this.scrimEl = null;
+  }
+};
+
+// src/background-dialog.ts
+function mountBackgroundImportDialog(container, deps) {
+  let state = { ...deps.getBackground() };
+  let busy = false;
+  let errorMsg = "";
+  container.classList.add("ee-lg-bg-dialog-root");
+  container.innerHTML = `
+    <div class="ee-lg-bg-dialog">
+      <header class="ee-lg-inspector__header">
+        <div>
+          <h2 class="ee-lg-inspector__title">\u5BFC\u5165\u80CC\u666F\u56FE\u7247</h2>
+          <p class="ee-lg-inspector__subtitle">
+            \u652F\u6301\u672C\u5730\u4E0A\u4F20/\u62D6\u62FD\u56FE\u7247\u6216\u7C98\u8D34\u56FE\u7247\u94FE\u63A5\u3002\u672A\u5BFC\u5165\u65F6\u4FDD\u6301\u5E72\u51C0\u7D20\u5E95\uFF0C\u5BFC\u5165\u540E\u81EA\u52A8\u4E0E\u900F\u660E\u73BB\u7483\u548C 3D \u96EA\u666F/\u96E8\u7A97\u8054\u52A8\u3002
+          </p>
+        </div>
+      </header>
+
+      <div class="ee-lg-dropzone" data-role="dropzone" tabindex="0" role="button" aria-label="\u70B9\u51FB\u9009\u62E9\u6216\u62D6\u62FD\u672C\u5730\u56FE\u7247\u5230\u6B64\u533A\u57DF">
+        <input type="file" accept="image/*" class="ee-lg-file-input" data-role="file-input" />
+        <div class="ee-lg-dropzone__preview" data-role="preview">
+          <img class="ee-lg-dropzone__img" data-role="preview-img" alt="" />
+        </div>
+        <div class="ee-lg-dropzone__prompt" data-role="prompt">
+          <div class="ee-lg-dropzone__title">\u70B9\u51FB\u9009\u62E9\u672C\u5730\u56FE\u7247\uFF0C\u6216\u5C06\u56FE\u7247\u62D6\u5230\u8FD9\u91CC</div>
+          <div class="ee-lg-dropzone__hint">\u652F\u6301 JPG / PNG / WebP / AVIF\uFF0C\u81EA\u52A8\u4F18\u5316\u5C3A\u5BF8\u5E76\u672C\u673A\u6301\u4E45\u4FDD\u5B58</div>
+        </div>
+      </div>
+
+      <form class="ee-lg-url-form" data-role="url-form">
+        <input
+          type="url"
+          class="ee-lg-url-input"
+          data-role="url-input"
+          placeholder="\u6216\u7C98\u8D34\u56FE\u7247\u94FE\u63A5\uFF08https://...\uFF09"
+          aria-label="\u81EA\u5B9A\u4E49\u80CC\u666F\u56FE\u7247\u94FE\u63A5"
+        />
+        <button type="submit" class="ee-lg-btn-solid" data-role="url-apply">\u5E94\u7528\u94FE\u63A5</button>
+      </form>
+
+      <p class="ee-lg-bg-error" data-role="error" hidden></p>
+
+      <div class="ee-lg-inspector__toolbar">
+        <div class="ee-lg-control-row">
+          <span class="ee-lg-control-label">\u586B\u5145\u65B9\u5F0F</span>
+          <div class="ee-lg-seg" role="group" aria-label="\u80CC\u666F\u586B\u5145\u65B9\u5F0F">
+            <button type="button" class="ee-lg-seg__btn" data-fit="cover">\u94FA\u6EE1\u88C1\u5207\uFF08\u63A8\u8350\uFF09</button>
+            <button type="button" class="ee-lg-seg__btn" data-fit="contain">\u5B8C\u6574\u663E\u793A</button>
+          </div>
+          <button type="button" class="ee-lg-btn-ghost" data-action="clear-bg">\u6E05\u9664\u80CC\u666F\uFF08\u6062\u590D\u7D20\u5E95\uFF09</button>
+        </div>
+
+        <div class="ee-lg-control-row ee-lg-slider-row">
+          <label class="ee-lg-control-label" for="ee-lg-dim-range">\u80CC\u666F\u538B\u6697</label>
+          <div class="ee-lg-slider-wrap">
+            <span class="ee-lg-slider-hint">\u539F\u56FE 0%</span>
+            <input
+              id="ee-lg-dim-range"
+              type="range"
+              class="ee-lg-slider"
+              min="0"
+              max="65"
+              step="1"
+              value="${state.dim}"
+              aria-label="\u80CC\u666F\u538B\u6697\u7A0B\u5EA6\u4EE5\u63D0\u5347\u6587\u5B57\u53EF\u8BFB\u6027"
+            />
+            <span class="ee-lg-slider-hint">\u6DF1\u6697</span>
+            <output class="ee-lg-slider-value" data-role="dim-value">${state.dim}%</output>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  const dropzone = container.querySelector('[data-role="dropzone"]');
+  const fileInput = container.querySelector('[data-role="file-input"]');
+  const previewEl = container.querySelector('[data-role="preview"]');
+  const previewImg = container.querySelector('[data-role="preview-img"]');
+  const promptEl = container.querySelector('[data-role="prompt"]');
+  const urlForm = container.querySelector('[data-role="url-form"]');
+  const urlInput = container.querySelector('[data-role="url-input"]');
+  const errorEl = container.querySelector('[data-role="error"]');
+  const dimInput = container.querySelector("#ee-lg-dim-range");
+  const dimValueEl = container.querySelector('[data-role="dim-value"]');
+  const clearBtn = container.querySelector('[data-action="clear-bg"]');
+  const render = () => {
+    errorEl.hidden = !errorMsg;
+    errorEl.textContent = errorMsg;
+    if (state.src) {
+      if (previewImg.getAttribute("src") !== state.src) {
+        previewImg.src = state.src;
+      }
+      previewImg.style.objectFit = state.fit;
+      previewEl.classList.add("is-visible");
+      promptEl.querySelector(".ee-lg-dropzone__title").textContent = state.fileName ? `\u5F53\u524D\u80CC\u666F\uFF1A${state.fileName}\uFF08\u70B9\u51FB\u6216\u62D6\u62FD\u53EF\u66FF\u6362\uFF09` : "\u5DF2\u542F\u7528\u81EA\u5B9A\u4E49\u80CC\u666F\uFF08\u70B9\u51FB\u6216\u62D6\u62FD\u53EF\u66FF\u6362\uFF09";
+    } else {
+      previewImg.removeAttribute("src");
+      previewEl.classList.remove("is-visible");
+      promptEl.querySelector(".ee-lg-dropzone__title").textContent = "\u70B9\u51FB\u9009\u62E9\u672C\u5730\u56FE\u7247\uFF0C\u6216\u5C06\u56FE\u7247\u62D6\u5230\u8FD9\u91CC";
+    }
+    if (state.src && !state.src.startsWith("data:")) {
+      urlInput.value = state.src;
+    } else if (!state.src) {
+      urlInput.value = "";
+    }
+    dimInput.value = String(state.dim);
+    dimValueEl.textContent = `${state.dim}%`;
+    clearBtn.disabled = !state.src || busy;
+    container.querySelectorAll("[data-fit]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.fit === state.fit));
+    });
+  };
+  const handleFile = async (file) => {
+    if (!file || busy) return;
+    if (!file.type.startsWith("image/")) {
+      errorMsg = "\u8BF7\u9009\u62E9\u56FE\u7247\u6587\u4EF6\uFF08PNG / JPG / WebP / AVIF \u7B49\uFF09\u3002";
+      render();
+      return;
+    }
+    busy = true;
+    errorMsg = "";
+    render();
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file);
+      state = { ...state, src: dataUrl, fileName: file.name };
+      await deps.onUpdateBackground(state);
+      deps.context.ui.showNotice(`\u5DF2\u5BFC\u5165\u80CC\u666F\u56FE\u7247\uFF1A${file.name}`);
+    } catch (err) {
+      errorMsg = err instanceof Error ? err.message : "\u56FE\u7247\u5BFC\u5165\u5931\u8D25\uFF0C\u8BF7\u6362\u4E00\u5F20\u56FE\u7247\u91CD\u8BD5\u3002";
+    } finally {
+      busy = false;
+      render();
+    }
+  };
+  const onDropzoneClick = () => {
+    if (!busy) fileInput.click();
+  };
+  const onDropzoneKeyDown = (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      if (!busy) fileInput.click();
+    }
+  };
+  const onFileChange = () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = "";
+    void handleFile(file);
+  };
+  const onDragOver = (e) => {
+    e.preventDefault();
+    dropzone.classList.add("is-dragover");
+  };
+  const onDragLeave = () => {
+    dropzone.classList.remove("is-dragover");
+  };
+  const onDrop = (e) => {
+    e.preventDefault();
+    dropzone.classList.remove("is-dragover");
+    const file = e.dataTransfer?.files?.[0];
+    void handleFile(file);
+  };
+  const onUrlSubmit = (e) => {
+    e.preventDefault();
+    const raw = urlInput.value.trim();
+    if (!raw) {
+      errorMsg = "\u8BF7\u8F93\u5165\u6709\u6548\u7684 http:// \u6216 https:// \u56FE\u7247\u5730\u5740\u3002";
+      render();
+      return;
+    }
+    try {
+      const parsed = new URL(raw);
+      if (!["http:", "https:"].includes(parsed.protocol)) {
+        throw new Error("\u4EC5\u652F\u6301 HTTP / HTTPS \u56FE\u7247\u94FE\u63A5\u3002");
+      }
+      errorMsg = "";
+      state = { ...state, src: parsed.href, fileName: parsed.hostname };
+      void deps.onUpdateBackground(state).then(() => {
+        deps.context.ui.showNotice("\u5DF2\u5E94\u7528\u81EA\u5B9A\u4E49\u80CC\u666F\u94FE\u63A5\u3002");
+        render();
+      });
+    } catch {
+      errorMsg = "\u94FE\u63A5\u683C\u5F0F\u65E0\u6548\uFF0C\u8BF7\u8F93\u5165\u5B8C\u6574\u7684 https:// \u56FE\u7247 URL\u3002";
+      render();
+    }
+  };
+  const onDimInput = () => {
+    const val = clamp(Number(dimInput.value) || 0, 0, 65);
+    state = { ...state, dim: val };
+    dimValueEl.textContent = `${val}%`;
+    deps.onPreviewBackground(state);
+  };
+  const onDimChange = () => {
+    const val = clamp(Number(dimInput.value) || 0, 0, 65);
+    state = { ...state, dim: val };
+    void deps.onUpdateBackground(state).then(() => render());
+  };
+  const onContainerClick = (e) => {
+    const btn = e.target?.closest("button");
+    if (!btn) return;
+    if (btn.dataset.fit === "cover" || btn.dataset.fit === "contain") {
+      state = { ...state, fit: btn.dataset.fit };
+      void deps.onUpdateBackground(state).then(() => render());
+    } else if (btn.dataset.action === "clear-bg") {
+      errorMsg = "";
+      state = { ...DEFAULT_CUSTOM_BG };
+      void deps.onUpdateBackground(state).then(() => {
+        deps.context.ui.showNotice("\u5DF2\u6E05\u9664\u81EA\u5B9A\u4E49\u80CC\u666F\uFF0C\u6062\u590D\u7EAF\u51C0\u7D20\u5E95\u3002");
+        render();
+      });
+    }
+  };
+  dropzone.addEventListener("click", onDropzoneClick);
+  dropzone.addEventListener("keydown", onDropzoneKeyDown);
+  dropzone.addEventListener("dragover", onDragOver);
+  dropzone.addEventListener("dragleave", onDragLeave);
+  dropzone.addEventListener("drop", onDrop);
+  fileInput.addEventListener("change", onFileChange);
+  urlForm.addEventListener("submit", onUrlSubmit);
+  dimInput.addEventListener("input", onDimInput);
+  dimInput.addEventListener("change", onDimChange);
+  container.addEventListener("click", onContainerClick);
+  render();
+  return () => {
+    dropzone.removeEventListener("click", onDropzoneClick);
+    dropzone.removeEventListener("keydown", onDropzoneKeyDown);
+    dropzone.removeEventListener("dragover", onDragOver);
+    dropzone.removeEventListener("dragleave", onDragLeave);
+    dropzone.removeEventListener("drop", onDrop);
+    fileInput.removeEventListener("change", onFileChange);
+    urlForm.removeEventListener("submit", onUrlSubmit);
+    dimInput.removeEventListener("input", onDimInput);
+    dimInput.removeEventListener("change", onDimChange);
+    container.removeEventListener("click", onContainerClick);
+    container.classList.remove("ee-lg-bg-dialog-root");
+  };
+}
+
+// src/filter-registry.ts
+var SVG_NS = "http://www.w3.org/2000/svg";
+var XLINK_NS = "http://www.w3.org/1999/xlink";
+var STRENGTH_SCALE = {
+  subtle: 0.7,
+  balanced: 1.12,
+  pronounced: 1.55
+};
+function createSvgEl(doc, tag, attrs) {
+  const el = doc.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "href") {
+      el.setAttribute("href", String(v));
+      el.setAttributeNS(XLINK_NS, "xlink:href", String(v));
+    } else {
+      el.setAttribute(k, String(v));
+    }
+  }
+  return el;
+}
+var GlassFilterRegistry = class {
+  doc;
+  svg = null;
+  defs = null;
+  filters = /* @__PURE__ */ new Map();
+  counter = 0;
+  constructor(doc) {
+    this.doc = doc;
+  }
+  ensureRoot() {
+    if (this.defs && this.svg?.isConnected) return this.defs;
+    this.filters.clear();
+    const svg = createSvgEl(this.doc, "svg", {
+      id: "edgeever-liquid-glass-svg-defs",
+      "aria-hidden": "true",
+      focusable: "false",
+      width: 0,
+      height: 0
+    });
+    svg.style.cssText = "position:fixed;width:0;height:0;overflow:hidden;pointer-events:none;z-index:-1;";
+    const defs = createSvgEl(this.doc, "defs", {});
+    svg.appendChild(defs);
+    (this.doc.body ?? this.doc.documentElement).appendChild(svg);
+    this.svg = svg;
+    this.defs = defs;
+    return defs;
+  }
+  cacheKey(spec) {
+    const qw = Math.max(24, Math.round(spec.width / 8) * 8);
+    const qh = Math.max(24, Math.round(spec.height / 8) * 8);
+    const qr = Math.round(spec.radius / 2) * 2;
+    const qb = Math.round(spec.bezel / 2) * 2;
+    return `${qw}x${qh}|r${qr}|b${qb}|${spec.variant}|${spec.strength}|dpr${spec.dpr}`;
+  }
+  acquire(spec) {
+    const key = this.cacheKey(spec);
+    const existing = this.filters.get(key);
+    if (existing && existing.el.isConnected && this.svg?.isConnected) {
+      existing.refCount += 1;
+      return { filterId: existing.id, key };
+    }
+    if (existing) {
+      this.filters.delete(key);
+    }
+    const qw = Math.max(24, Math.round(spec.width / 8) * 8);
+    const qh = Math.max(24, Math.round(spec.height / 8) * 8);
+    const metrics = computeShapeMetrics(qw, qh, spec.radius, spec.bezel);
+    const dispSet = buildDisplacementSet(metrics, spec.dpr, DEFAULT_OPTICS);
+    const slices = sliceLayout(metrics);
+    const table = buildProfileTable(DEFAULT_OPTICS);
+    const variantFactor = spec.variant === "tinted" ? 0.62 : 1;
+    const rawScale = metrics.bezel * table.peak * STRENGTH_SCALE[spec.strength] * variantFactor;
+    const maxSafeScale = Math.min(28, Math.min(qw, qh) * 0.38);
+    const scale = Math.round(clamp(rawScale, 4, maxSafeScale) * 10) / 10;
+    const filterId = `ee-lg-f-${++this.counter}`;
+    const filter = createSvgEl(this.doc, "filter", {
+      id: filterId,
+      x: "0",
+      y: "0",
+      width: qw,
+      height: qh,
+      filterUnits: "userSpaceOnUse",
+      primitiveUnits: "userSpaceOnUse",
+      "color-interpolation-filters": "sRGB"
+    });
+    filter.appendChild(
+      createSvgEl(this.doc, "feFlood", {
+        x: 0,
+        y: 0,
+        width: qw,
+        height: qh,
+        "flood-color": "rgb(128, 128, 128)",
+        "flood-opacity": "1",
+        result: "neutral-map"
+      })
+    );
+    const mergeNodes = [createSvgEl(this.doc, "feMergeNode", { in: "neutral-map" })];
+    for (const slice of slices) {
+      const tile = dispSet[slice.key];
+      const res = `tile-${slice.key}`;
+      filter.appendChild(
+        createSvgEl(this.doc, "feImage", {
+          href: tile.url,
+          x: slice.x,
+          y: slice.y,
+          width: slice.width,
+          height: slice.height,
+          preserveAspectRatio: "none",
+          result: res
+        })
+      );
+      mergeNodes.push(createSvgEl(this.doc, "feMergeNode", { in: res }));
+    }
+    const merge = createSvgEl(this.doc, "feMerge", { result: "disp-map" });
+    for (const node of mergeNodes) merge.appendChild(node);
+    filter.appendChild(merge);
+    const blurStd = spec.variant === "tinted" ? 5 : 0.75;
+    filter.appendChild(
+      createSvgEl(this.doc, "feGaussianBlur", {
+        in: "SourceGraphic",
+        stdDeviation: blurStd,
+        result: "soft-bg"
+      })
+    );
+    filter.appendChild(
+      createSvgEl(this.doc, "feDisplacementMap", {
+        in: "soft-bg",
+        in2: "disp-map",
+        scale,
+        xChannelSelector: "R",
+        yChannelSelector: "G",
+        result: "refracted"
+      })
+    );
+    filter.appendChild(
+      createSvgEl(this.doc, "feColorMatrix", {
+        in: "refracted",
+        type: "saturate",
+        values: "1.06"
+      })
+    );
+    const defs = this.ensureRoot();
+    defs.appendChild(filter);
+    this.filters.set(key, { id: filterId, el: filter, refCount: 1 });
+    return { filterId, key };
+  }
+  release(key) {
+    const entry = this.filters.get(key);
+    if (!entry) return;
+    entry.refCount -= 1;
+    if (entry.refCount <= 0) {
+      entry.el.remove();
+      this.filters.delete(key);
+    }
+  }
+  getActiveCount() {
+    return this.filters.size;
+  }
+  dispose() {
+    this.filters.clear();
+    this.svg?.remove();
+    this.svg = null;
+    this.defs = null;
+  }
+};
+
+// src/physics.ts
+var INTERACTIVE_ATTR = "data-ee-lg-tactile";
+function attachTactilePhysics(root, isReducedMotion, isFinePointer) {
+  let activeEl = null;
+  let startX = 0;
+  let startY = 0;
+  const findGlassTarget = (node) => {
+    if (!(node instanceof Element)) return null;
+    return node.closest(`[${INTERACTIVE_ATTR}="true"]`);
+  };
+  const resetActive = () => {
+    if (!activeEl) return;
+    const target = activeEl;
+    activeEl = null;
+    target.removeAttribute("data-ee-lg-pressed");
+    target.style.removeProperty("--ee-lg-drag-sx");
+    target.style.removeProperty("--ee-lg-drag-sy");
+    target.style.removeProperty("--ee-lg-drag-tx");
+  };
+  const onPointerMove = (e) => {
+    if (activeEl && !isReducedMotion()) {
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      const stretchX = 1 + clamp(Math.abs(dx) / 240, 0, 0.045);
+      const squashY = 1 - clamp(Math.abs(dx) / 480, 0, 0.025);
+      const shiftX = clamp(dx * 0.08, -4, 4);
+      activeEl.style.setProperty("--ee-lg-drag-sx", (0.96 * stretchX).toFixed(4));
+      activeEl.style.setProperty("--ee-lg-drag-sy", (0.96 * squashY).toFixed(4));
+      activeEl.style.setProperty("--ee-lg-drag-tx", `${shiftX.toFixed(2)}px`);
+      if (Math.abs(dy) > 36) resetActive();
+      return;
+    }
+    if (!isFinePointer() || isReducedMotion()) return;
+    const hovered = findGlassTarget(e.target);
+    if (!hovered) return;
+    const rect = hovered.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const relX = clamp((e.clientX - rect.left) / rect.width, 0, 1);
+    const relY = clamp((e.clientY - rect.top) / rect.height, 0, 1);
+    const angle = Math.atan2(relY - 0.5, relX - 0.5) * (180 / Math.PI) + 90;
+    hovered.style.setProperty("--ee-lg-glint-x", `${(relX * 100).toFixed(1)}%`);
+    hovered.style.setProperty("--ee-lg-glint-y", `${(relY * 100).toFixed(1)}%`);
+    hovered.style.setProperty("--ee-lg-glint-angle", `${angle.toFixed(1)}deg`);
+  };
+  const onPointerDown = (e) => {
+    if (e.button !== 0 || isReducedMotion()) return;
+    const target = findGlassTarget(e.target);
+    if (!target || target.matches(":disabled, [aria-disabled='true']")) return;
+    activeEl = target;
+    startX = e.clientX;
+    startY = e.clientY;
+    target.setAttribute("data-ee-lg-pressed", "true");
+  };
+  const onPointerEnd = () => resetActive();
+  root.addEventListener("pointermove", onPointerMove, { passive: true });
+  root.addEventListener("pointerdown", onPointerDown, { passive: true });
+  window.addEventListener("pointerup", onPointerEnd, { passive: true });
+  window.addEventListener("pointercancel", onPointerEnd, { passive: true });
+  window.addEventListener("blur", onPointerEnd, { passive: true });
+  return {
+    dispose() {
+      resetActive();
+      root.removeEventListener("pointermove", onPointerMove);
+      root.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointerup", onPointerEnd);
+      window.removeEventListener("pointercancel", onPointerEnd);
+      window.removeEventListener("blur", onPointerEnd);
+    }
+  };
+}
+
+// src/enhancer.ts
+function computeGlassOpacityVars(opacityPercent, dark) {
+  const pct = clamp(Math.round(opacityPercent), 0, 85);
+  if (pct === 0) {
+    return {
+      sidebarBg: dark ? "rgba(12, 16, 20, 0.000)" : "rgba(255, 255, 255, 0.000)",
+      listBg: dark ? "rgba(14, 18, 22, 0.000)" : "rgba(255, 255, 255, 0.000)",
+      editorBg: dark ? "rgba(12, 16, 20, 0.000)" : "rgba(252, 253, 254, 0.000)",
+      cardActiveBg: dark ? "rgba(255, 255, 255, 0.060)" : "rgba(255, 255, 255, 0.140)",
+      blurPx: "0px"
+    };
+  }
+  const p = pct / 100;
+  const blur = Math.round(p * 21.2 * 10) / 10;
+  const editorBoost = Math.min(p * 1.4, 0.22);
+  if (dark) {
+    const sidebarA2 = clamp(p * 1.04, 0.01, 0.86);
+    const listA2 = clamp(p * 1.18, 0.01, 0.88);
+    const editorA2 = clamp(p + editorBoost, 0.02, 0.9);
+    const cardA2 = clamp(0.06 + p * 0.34, 0.06, 0.36);
+    return {
+      sidebarBg: `rgba(12, 16, 20, ${sidebarA2.toFixed(3)})`,
+      listBg: `rgba(14, 18, 22, ${listA2.toFixed(3)})`,
+      editorBg: `rgba(12, 16, 20, ${editorA2.toFixed(3)})`,
+      cardActiveBg: `rgba(255, 255, 255, ${cardA2.toFixed(3)})`,
+      blurPx: `${blur}px`
+    };
+  }
+  const sidebarA = clamp(p * 0.8, 0.01, 0.82);
+  const listA = clamp(p, 0.01, 0.85);
+  const editorA = clamp(p + editorBoost, 0.02, 0.92);
+  const cardA = clamp(0.14 + p * 0.88, 0.14, 0.88);
+  return {
+    sidebarBg: `rgba(255, 255, 255, ${sidebarA.toFixed(3)})`,
+    listBg: `rgba(255, 255, 255, ${listA.toFixed(3)})`,
+    editorBg: `rgba(252, 253, 254, ${editorA.toFixed(3)})`,
+    cardActiveBg: `rgba(255, 255, 255, ${cardA.toFixed(3)})`,
+    blurPx: `${blur}px`
+  };
+}
+var ROLE_ATTR = "data-ee-lg-role";
+var TACTILE_ATTR = "data-ee-lg-tactile";
+var POS_REL_ATTR = "data-ee-lg-pos-rel";
+var SELECTOR_RULES = [
+  { selector: ".edgeever-create-memo-split", role: "clear-bar", tactile: true },
+  {
+    selector: '#edgeever-notebook-sidebar nav[aria-label="\u8F85\u52A9\u5165\u53E3"], #edgeever-notebook-sidebar nav[aria-label*="Utility"], #edgeever-notebook-sidebar nav[aria-label*="Quick"]',
+    role: "clear-bar",
+    tactile: false
+  },
+  {
+    selector: '#edgeever-notebook-sidebar nav[aria-label="\u8F85\u52A9\u5165\u53E3"] > button, #edgeever-notebook-sidebar nav[aria-label="\u8F85\u52A9\u5165\u53E3"] > a, #edgeever-notebook-sidebar nav[aria-label*="Utility"] > button',
+    role: "clear-button",
+    tactile: true
+  },
+  {
+    selector: '.edgeever-workspace-editor button[class*="rounded-full"][class*="shadow"], .edgeever-workspace-shell button[class*="fixed"][class*="rounded-full"]',
+    role: "clear-button",
+    tactile: true
+  },
+  {
+    selector: '.edgeever-workspace-editor div[class*="absolute"][class*="bottom-"][class*="rounded"], .edgeever-workspace-editor div[class*="fixed"][class*="bottom-"][class*="rounded"]',
+    role: "clear-bar",
+    tactile: false
+  },
+  { selector: '[data-ee-lg-surface="clear-bar"]', role: "clear-bar", tactile: true },
+  { selector: '[data-ee-lg-surface="clear-button"]', role: "clear-button", tactile: true },
+  { selector: '[data-ee-lg-surface="search"]', role: "search", tactile: false },
+  { selector: '[data-ee-lg-surface="tinted-menu"]', role: "tinted-menu", tactile: false },
+  {
+    selector: '[data-radix-popper-content-wrapper] > [role="menu"], [data-radix-popper-content-wrapper] > [role="listbox"], [data-radix-popper-content-wrapper] > [data-state="open"]:not([role="tooltip"])',
+    role: "tinted-menu",
+    tactile: false
+  },
+  {
+    selector: '[role="dialog"][data-state="open"]:not([data-ee-lg-solid="true"])',
+    role: "tinted-dialog",
+    tactile: false
+  }
+];
+function bezelForRole(role, height) {
+  switch (role) {
+    case "clear-button":
+      return Math.min(20, Math.max(10, height * 0.36));
+    case "clear-bar":
+      return Math.min(22, Math.max(11, height * 0.34));
+    case "search":
+      return Math.min(18, Math.max(10, height * 0.3));
+    case "tinted-menu":
+      return 18;
+    case "tinted-dialog":
+      return 20;
+  }
+}
+function radiusForRole(role, el, width, height) {
+  const halfMin = Math.min(width, height) / 2;
+  if (role === "clear-bar" || role === "clear-button" || role === "search") {
+    return halfMin;
+  }
+  if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+    const parsed = Number.parseFloat(window.getComputedStyle(el).borderRadius || "");
+    if (Number.isFinite(parsed) && parsed > 0) return Math.min(parsed, halfMin);
+  }
+  return role === "tinted-dialog" ? 24 : 22;
+}
+var EdgeEverGlassEnhancer = class {
+  doc;
+  registry;
+  managed = /* @__PURE__ */ new Map();
+  onOverlayOpened;
+  settings;
+  env;
+  mutationObserver = null;
+  resizeObserver = null;
+  tactile = null;
+  scanScheduled = false;
+  constructor(doc, settings, env, onOverlayOpened) {
+    this.doc = doc;
+    this.settings = settings;
+    this.env = env;
+    this.onOverlayOpened = onOverlayOpened;
+    this.registry = new GlassFilterRegistry(doc);
+  }
+  start() {
+    this.applyRootAttributes();
+    this.tactile = attachTactilePhysics(
+      this.doc.documentElement,
+      () => this.env.reducedMotion,
+      () => this.env.finePointer
+    );
+    if (typeof ResizeObserver !== "undefined") {
+      this.resizeObserver = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const el = entry.target;
+          if (this.managed.has(el)) this.refreshElementFilter(el);
+        }
+      });
+    }
+    if (typeof MutationObserver !== "undefined") {
+      this.mutationObserver = new MutationObserver((records) => {
+        const relevant = records.some((rec) => {
+          const target = rec.target;
+          if (!(target instanceof Element)) return true;
+          const id = target.id || "";
+          if (id.startsWith("edgeever-liquid-glass-") || id.startsWith("ee-lg-desktop-")) {
+            return false;
+          }
+          if (target.closest("#ee-lg-desktop-titlebar, #ee-lg-desktop-toast-host, #edgeever-liquid-glass-scan")) {
+            return false;
+          }
+          return true;
+        });
+        if (relevant) this.scheduleScan();
+      });
+      this.mutationObserver.observe(this.doc.body ?? this.doc.documentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["class", "data-state", "data-ee-lg-surface"]
+      });
+    }
+    this.scan();
+  }
+  update(settings, env) {
+    this.settings = settings;
+    this.env = env;
+    this.applyRootAttributes();
+    this.refreshAllFilters();
+    this.scan();
+  }
+  /** Re-asserts all root transparency attributes, CSS variables, and filters after tab/window switch. */
+  reassert() {
+    this.applyRootAttributes();
+    this.refreshAllFilters();
+    this.scan();
+  }
+  getStats() {
+    return {
+      managedCount: this.managed.size,
+      activeFilters: this.registry.getActiveCount(),
+      engine: this.resolveEngine()
+    };
+  }
+  resolveEngine() {
+    if (this.env.reducedTransparency || this.env.forcedColors) return "opaque";
+    if (this.settings.surfaceMode === "clear" && this.env.supportsBackdropSvg) return "svg";
+    return "frost";
+  }
+  applyRootAttributes() {
+    const html = this.doc.documentElement;
+    const engine = this.resolveEngine();
+    const setAttr = (name, value) => {
+      if (html.getAttribute(name) !== value) {
+        html.setAttribute(name, value);
+      }
+    };
+    const setVar = (name, value) => {
+      if (html.style.getPropertyValue(name) !== value) {
+        html.style.setProperty(name, value);
+      }
+    };
+    setAttr("data-ee-lg-active", "true");
+    setAttr("data-ee-lg-mode", this.settings.surfaceMode);
+    setAttr("data-ee-lg-engine", engine);
+    setAttr("data-ee-lg-weather", this.settings.weatherMode);
+    setAttr("data-ee-lg-clarity", this.settings.glassClarity);
+    setAttr("data-ee-lg-opacity", String(clamp(Math.round(this.settings.glassOpacity), 0, 85)));
+    setAttr("data-ee-lg-rain", this.settings.rainIntensity);
+    setAttr("data-ee-lg-fog", this.settings.windowFog);
+    setAttr("data-ee-lg-strength", this.settings.refractionStrength);
+    setAttr("data-ee-lg-reduced-motion", this.env.reducedMotion ? "true" : "false");
+    setAttr("data-ee-lg-reduced-transparency", this.env.reducedTransparency ? "true" : "false");
+    const isDark = html.classList.contains("dark");
+    const vars = computeGlassOpacityVars(this.settings.glassOpacity, isDark);
+    setVar("--ee-lg-pane-sidebar-bg", vars.sidebarBg);
+    setVar("--ee-lg-pane-list-bg", vars.listBg);
+    setVar("--ee-lg-pane-editor-bg", vars.editorBg);
+    setVar("--ee-lg-card-active-bg", vars.cardActiveBg);
+    setVar("--ee-lg-pane-blur", vars.blurPx);
+    setVar("--workspace-canvas", "transparent");
+    setVar("--workspace-sidebar", vars.sidebarBg);
+    setVar("--workspace-memo-list", vars.listBg);
+    setVar("--workspace-editor", vars.editorBg);
+  }
+  scheduleScan() {
+    if (this.scanScheduled) return;
+    this.scanScheduled = true;
+    const raf = typeof window !== "undefined" && typeof window.requestAnimationFrame === "function" ? window.requestAnimationFrame.bind(window) : (cb) => setTimeout(() => cb(0), 16);
+    raf(() => {
+      this.scanScheduled = false;
+      this.scan();
+    });
+  }
+  scan() {
+    const found = /* @__PURE__ */ new Map();
+    const searchInputs = this.doc.querySelectorAll(
+      '.edgeever-workspace-memo-list input[role="searchbox"], .edgeever-workspace-shell input[type="search"]'
+    );
+    for (const input of searchInputs) {
+      const container = input.closest("div, label") ?? input;
+      if (!found.has(container)) {
+        found.set(container, { role: "search", tactile: false });
+      }
+    }
+    for (const rule of SELECTOR_RULES) {
+      const nodes = this.doc.querySelectorAll(rule.selector);
+      for (const el of nodes) {
+        if (el.closest(".ProseMirror, .x6-graph-svg")) continue;
+        if (!found.has(el)) {
+          found.set(el, { role: rule.role, tactile: rule.tactile });
+        }
+      }
+    }
+    for (const [el] of this.managed) {
+      if (!el.isConnected || !found.has(el)) {
+        this.unmanage(el);
+      }
+    }
+    for (const [el, spec] of found) {
+      const existing = this.managed.get(el);
+      if (!existing) {
+        el.setAttribute(ROLE_ATTR, spec.role);
+        if (spec.tactile) el.setAttribute(TACTILE_ATTR, "true");
+        if ((spec.role === "clear-bar" || spec.role === "clear-button") && typeof window !== "undefined" && typeof window.getComputedStyle === "function" && window.getComputedStyle(el).position === "static") {
+          el.setAttribute(POS_REL_ATTR, "true");
+        }
+        this.managed.set(el, { role: spec.role, filterKey: null });
+        this.resizeObserver?.observe(el);
+        this.refreshElementFilter(el);
+        if (spec.role === "tinted-dialog" || spec.role === "tinted-menu") {
+          this.onOverlayOpened?.(el);
+        }
+      } else if (existing.role !== spec.role) {
+        existing.role = spec.role;
+        el.setAttribute(ROLE_ATTR, spec.role);
+        this.refreshElementFilter(el);
+      }
+    }
+  }
+  refreshAllFilters() {
+    for (const [el] of this.managed) {
+      this.refreshElementFilter(el);
+    }
+  }
+  refreshElementFilter(el) {
+    const state = this.managed.get(el);
+    if (!state) return;
+    const engine = this.resolveEngine();
+    const forceMode = el.getAttribute("data-ee-lg-override-mode");
+    const useSvg = engine === "svg" && forceMode !== "frosted" && (forceMode === "clear" || this.settings.surfaceMode === "clear");
+    if (!useSvg) {
+      if (state.filterKey) {
+        this.registry.release(state.filterKey);
+        state.filterKey = null;
+      }
+      el.style.removeProperty("--ee-lg-filter");
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    const width = rect.width > 0 ? rect.width : el.offsetWidth || 120;
+    const height = rect.height > 0 ? rect.height : el.offsetHeight || 44;
+    if (width < 16 || height < 16) return;
+    const variant = state.role === "clear-bar" || state.role === "clear-button" ? "clear" : "tinted";
+    const radius = radiusForRole(state.role, el, width, height);
+    const bezel = bezelForRole(state.role, height);
+    const { filterId, key } = this.registry.acquire({
+      width,
+      height,
+      radius,
+      bezel,
+      variant,
+      strength: this.settings.refractionStrength,
+      dpr: this.env.dpr
+    });
+    if (state.filterKey && state.filterKey !== key) {
+      this.registry.release(state.filterKey);
+    }
+    state.filterKey = key;
+    el.style.setProperty("--ee-lg-filter", `url(#${filterId})`);
+  }
+  unmanage(el) {
+    const state = this.managed.get(el);
+    if (!state) return;
+    if (state.filterKey) this.registry.release(state.filterKey);
+    this.resizeObserver?.unobserve(el);
+    el.removeAttribute(ROLE_ATTR);
+    el.removeAttribute(TACTILE_ATTR);
+    el.removeAttribute(POS_REL_ATTR);
+    el.removeAttribute("data-ee-lg-pressed");
+    el.style.removeProperty("--ee-lg-filter");
+    el.style.removeProperty("--ee-lg-glint-x");
+    el.style.removeProperty("--ee-lg-glint-y");
+    el.style.removeProperty("--ee-lg-glint-angle");
+    el.style.removeProperty("--ee-lg-drag-sx");
+    el.style.removeProperty("--ee-lg-drag-sy");
+    el.style.removeProperty("--ee-lg-drag-tx");
+    this.managed.delete(el);
+  }
+  dispose() {
+    this.mutationObserver?.disconnect();
+    this.mutationObserver = null;
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    this.tactile?.dispose();
+    this.tactile = null;
+    for (const el of Array.from(this.managed.keys())) {
+      this.unmanage(el);
+    }
+    this.registry.dispose();
+    const html = this.doc.documentElement;
+    for (const attr of [
+      "data-ee-lg-active",
+      "data-ee-lg-mode",
+      "data-ee-lg-engine",
+      "data-ee-lg-weather",
+      "data-ee-lg-clarity",
+      "data-ee-lg-opacity",
+      "data-ee-lg-rain",
+      "data-ee-lg-fog",
+      "data-ee-lg-strength",
+      "data-ee-lg-reduced-motion",
+      "data-ee-lg-reduced-transparency"
+    ]) {
+      html.removeAttribute(attr);
+    }
+    for (const prop of [
+      "--ee-lg-pane-sidebar-bg",
+      "--ee-lg-pane-list-bg",
+      "--ee-lg-pane-editor-bg",
+      "--ee-lg-card-active-bg",
+      "--ee-lg-pane-blur",
+      "--workspace-canvas",
+      "--workspace-sidebar",
+      "--workspace-memo-list",
+      "--workspace-editor"
+    ]) {
+      html.style.removeProperty(prop);
+    }
+  }
+};
+
+// src/env.ts
+var isBrowser = () => typeof window !== "undefined" && typeof document !== "undefined";
+function cssSupports(property, value) {
+  return isBrowser() && typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports(property, value);
+}
+function detectBackdropSvgSupport(navOverride) {
+  if (!isBrowser()) return false;
+  const nav = navOverride ?? navigator;
+  const brands = nav.userAgentData?.brands;
+  let isChromium;
+  if (brands && brands.length > 0) {
+    isChromium = brands.some(
+      (entry) => /Chromium|Google Chrome|Microsoft Edge|Opera|Brave/i.test(entry.brand)
+    );
+  } else {
+    const ua = nav.userAgent ?? "";
+    const isIos = /iPhone|iPad|iPod/.test(ua) || /Macintosh/.test(ua) && (nav.maxTouchPoints ?? 0) > 1;
+    isChromium = !isIos && /Chrome\/|Chromium\/|Edg\//.test(ua) && !/Firefox\//.test(ua);
+  }
+  return isChromium && cssSupports("backdrop-filter", "url(#lg-probe)");
+}
+function detectBackdropFilterSupport() {
+  return cssSupports("backdrop-filter", "blur(1px)") || cssSupports("-webkit-backdrop-filter", "blur(1px)");
+}
+function matchMediaSafe(query) {
+  return isBrowser() && typeof window.matchMedia === "function" && window.matchMedia(query).matches;
+}
+function readEnvironmentState() {
+  const rawDpr = isBrowser() ? window.devicePixelRatio || 1 : 1;
+  return {
+    supportsBackdropSvg: detectBackdropSvgSupport(),
+    supportsBackdropFilter: detectBackdropFilterSupport(),
+    reducedMotion: matchMediaSafe("(prefers-reduced-motion: reduce)"),
+    reducedTransparency: matchMediaSafe("(prefers-reduced-transparency: reduce)"),
+    forcedColors: matchMediaSafe("(forced-colors: active)"),
+    finePointer: matchMediaSafe("(hover: hover) and (pointer: fine)"),
+    dpr: Math.max(1, Math.min(2, Math.round(rawDpr * 2) / 2))
+  };
+}
+function watchEnvironment(onChange) {
+  if (!isBrowser() || typeof window.matchMedia !== "function") {
+    return () => {
+    };
+  }
+  const queries = [
+    "(prefers-reduced-motion: reduce)",
+    "(prefers-reduced-transparency: reduce)",
+    "(forced-colors: active)",
+    "(hover: hover) and (pointer: fine)"
+  ];
+  const handler = () => onChange(readEnvironmentState());
+  const lists = queries.map((q) => {
+    const mql = window.matchMedia(q);
+    mql.addEventListener("change", handler);
+    return mql;
+  });
+  return () => {
+    for (const mql of lists) mql.removeEventListener("change", handler);
+  };
+}
+
+// src/types.ts
+var CLARITY_OPACITY_PRESETS = {
+  "ultra-clear": 0,
+  crystal: 24,
+  balanced: 48
+};
+function parseGlassOpacity(raw, fallback) {
+  const num = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw.trim()) : Number.NaN;
+  if (!Number.isFinite(num)) return Math.max(0, Math.min(85, Math.round(fallback)));
+  return Math.max(0, Math.min(85, Math.round(num)));
+}
+var DEFAULT_SETTINGS = {
+  surfaceMode: "clear",
+  refractionStrength: "balanced",
+  weatherMode: "snow",
+  rainIntensity: "medium",
+  glassClarity: "crystal",
+  glassOpacity: 24,
+  windowFog: "medium",
+  opticalScan: false,
+  desktopWindowMaterial: true,
+  desktopMaterialMode: "mica"
+};
+
+// src/inspector.ts
+var TABS = [
+  { id: "notes", label: "\u7B14\u8BB0" },
+  { id: "search", label: "\u68C0\u7D22" },
+  { id: "graph", label: "\u5BFC\u56FE" },
+  { id: "window", label: "\u96E8\u7A97" }
+];
+var WEATHER_OPTIONS = [
+  { value: "snow", label: "3D \u666F\u6DF1\u96EA\u666F" },
+  { value: "rain", label: "\u771F\u5B9E\u96E8\u7A97" },
+  { value: "dry", label: "\u5E72\u71E5\u73BB\u7483" }
+];
+var RAIN_OPTIONS = [
+  { value: "off", label: "\u6682\u505C" },
+  { value: "light", label: "\u8F7B\u67D4" },
+  { value: "medium", label: "\u81EA\u7136" },
+  { value: "heavy", label: "\u6D53\u90C1" }
+];
+var FOG_OPTIONS = [
+  { value: "low", label: "\u5FAE\u96FE" },
+  { value: "medium", label: "\u81EA\u7136\u51DD\u96FE" },
+  { value: "high", label: "\u6D53\u90C1\u96E8\u96FE" }
+];
+var CLARITY_OPTIONS = [
+  { value: "ultra-clear", label: "\u5168\u900F 0%" },
+  { value: "crystal", label: "\u7EAF\u51C0\u6C34\u6676" },
+  { value: "balanced", label: "\u67D4\u96FE\u62A4\u773C" }
+];
+function mountOpticalInspector(container, deps) {
+  let current = deps.getSettings();
+  let previewMode = current.surfaceMode;
+  let stageTone = document.documentElement.classList.contains("dark") ? "dark" : "light";
+  let activeIndex = 0;
+  container.classList.add("ee-lg-inspector-root");
+  container.innerHTML = `
+    <div class="ee-lg-inspector">
+      <header class="ee-lg-inspector__header">
+        <div>
+          <h2 class="ee-lg-inspector__title">\u6DB2\u6001\u73BB\u7483 \xB7 \u96E8\u96EA\u7A97\u5149\u5B66\u5DE5\u574A</h2>
+          <p class="ee-lg-inspector__subtitle">
+            \u4E00\u952E\u5207\u6362\u539F\u751F WebGL\u300C\u771F\u5B9E\u96E8\u7A97 / 3D \u666F\u6DF1\u96EA\u666F / \u5E72\u71E5\u73BB\u7483\u300D\uFF0C\u5E76\u7528 0% \u5168\u900F\u660E\u6ED1\u6761\u5B9E\u65F6\u5FAE\u8C03\u73BB\u7483\u8D28\u611F\u3002
+          </p>
+        </div>
+        <div class="ee-lg-inspector__badges" data-role="badges"></div>
+      </header>
+
+      <div class="ee-lg-inspector__toolbar">
+        <div class="ee-lg-control-row">
+          <span class="ee-lg-control-label">\u5929\u6C14\u6A21\u5F0F</span>
+          <div class="ee-lg-seg" role="group" aria-label="\u73BB\u7483\u5929\u6C14\u6A21\u5F0F">
+            ${WEATHER_OPTIONS.map(
+    (o) => `<button type="button" class="ee-lg-seg__btn" data-weather-pick="${o.value}">${o.label}</button>`
+  ).join("")}
+          </div>
+          <span class="ee-lg-control-label">\u96E8\u96EA\u5BC6\u5EA6</span>
+          <div class="ee-lg-seg" role="group" aria-label="\u96E8\u96EA\u5BC6\u5EA6">
+            ${RAIN_OPTIONS.map(
+    (o) => `<button type="button" class="ee-lg-seg__btn" data-rain-pick="${o.value}">${o.label}</button>`
+  ).join("")}
+          </div>
+        </div>
+
+        <div class="ee-lg-control-row">
+          <span class="ee-lg-control-label">\u81EA\u5B9A\u4E49\u80CC\u666F</span>
+          <button type="button" class="ee-lg-btn-solid" data-action="open-bg-window">
+            \u5BFC\u5165 / \u7BA1\u7406\u80CC\u666F\u56FE\u7247\u2026
+          </button>
+          <span class="ee-lg-slider-hint" data-role="bg-status"></span>
+          <span class="ee-lg-control-label">\u73BB\u7483\u51DD\u96FE</span>
+          <div class="ee-lg-seg" role="group" aria-label="\u73BB\u7483\u51DD\u96FE\u6D53\u5EA6">
+            ${FOG_OPTIONS.map(
+    (o) => `<button type="button" class="ee-lg-seg__btn" data-fog-pick="${o.value}">${o.label}</button>`
+  ).join("")}
+          </div>
+        </div>
+
+        <div class="ee-lg-control-row ee-lg-slider-row">
+          <label class="ee-lg-control-label" for="ee-lg-opacity-range">\u900F\u660E\u6D53\u5EA6</label>
+          <div class="ee-lg-slider-wrap">
+            <span class="ee-lg-slider-hint">\u5168\u900F 0%</span>
+            <input
+              id="ee-lg-opacity-range"
+              type="range"
+              class="ee-lg-slider"
+              min="0"
+              max="85"
+              step="1"
+              value="${current.glassOpacity}"
+              aria-label="\u8C03\u8282\u73BB\u7483\u9762\u677F\u900F\u660E\u5EA6\u767E\u5206\u6BD4\uFF080% \u4E3A\u5168\u900F\u660E\uFF09"
+            />
+            <span class="ee-lg-slider-hint">\u67D4\u96FE</span>
+            <output class="ee-lg-slider-value" data-role="opacity-value">${current.glassOpacity}%</output>
+          </div>
+          <div class="ee-lg-seg" role="group" aria-label="\u73BB\u7483\u900F\u660E\u5FEB\u6377\u9884\u8BBE">
+            ${CLARITY_OPTIONS.map(
+    (o) => `<button type="button" class="ee-lg-seg__btn" data-clarity-pick="${o.value}">${o.label}</button>`
+  ).join("")}
+          </div>
+        </div>
+
+        <div class="ee-lg-control-row">
+          <span class="ee-lg-control-label">\u5149\u5B66\u5BF9\u6BD4</span>
+          <div class="ee-lg-seg" role="group" aria-label="\u540C\u4F4D\u7F6E\u6298\u5C04\u5BF9\u6BD4">
+            <button type="button" class="ee-lg-seg__btn" data-action="mode-clear">\u6E05\u900F\u6298\u5C04\uFF08SVG\uFF09</button>
+            <button type="button" class="ee-lg-seg__btn" data-action="mode-frosted">\u6821\u51C6\u78E8\u7802\uFF08\u964D\u7EA7\uFF09</button>
+          </div>
+          <div class="ee-lg-seg" role="group" aria-label="\u6D4B\u8BD5\u5E95\u7247\u660E\u6697">
+            <button type="button" class="ee-lg-seg__btn" data-action="stage-dark">\u6697\u591C\u7F51\u683C</button>
+            <button type="button" class="ee-lg-seg__btn" data-action="stage-light">\u9634\u96E8\u94F6\u7070\u7F51\u683C</button>
+          </div>
+        </div>
+      </div>
+
+      <section class="ee-lg-stage" data-scene="${stageTone}" aria-label="\u65E0\u8272\u6DB2\u6001\u73BB\u7483\u6298\u5C04\u9A8C\u8BC1\u753B\u5E03">
+        <div class="ee-lg-stage__backdrop" aria-hidden="true"></div>
+
+        <div class="ee-lg-stage__top">
+          <div class="ee-lg-demo-search" data-ee-lg-surface="search">
+            <span aria-hidden="true">\u2315</span>
+            <input
+              type="search"
+              class="ee-lg-demo-search__input"
+              placeholder="\u68C0\u9A8C\u7EAF\u51C0\u65E0\u8272\u80F6\u56CA\u641C\u7D22\u6846\u4E0E\u7126\u70B9\u73AF\u2026"
+              aria-label="\u6DB2\u6001\u73BB\u7483\u641C\u7D22\u6846\u9A8C\u6536\u8F93\u5165"
+            />
+          </div>
+          <button type="button" class="ee-lg-demo-btn" data-ee-lg-surface="clear-button" data-action="run-scan">
+            \u94F6\u767D\u5149\u5B66\u626B\u9762
+          </button>
+        </div>
+
+        <div class="ee-lg-stage__dock">
+          <nav
+            class="ee-lg-demo-bar"
+            data-ee-lg-surface="clear-bar"
+            role="tablist"
+            aria-label="\u53EF\u62D6\u52A8\u6DB2\u6001\u73BB\u7483\u80F6\u56CA\u5E95\u680F"
+          >
+            <div class="ee-lg-demo-bar__thumb" aria-hidden="true"></div>
+            ${TABS.map(
+    (tab, idx) => `
+              <button
+                type="button"
+                role="tab"
+                class="ee-lg-demo-bar__tab"
+                data-tab-index="${idx}"
+                aria-selected="${idx === 0 ? "true" : "false"}"
+                tabindex="${idx === 0 ? "0" : "-1"}"
+              >${tab.label}</button>
+            `
+  ).join("")}
+          </nav>
+        </div>
+      </section>
+    </div>
+  `;
+  const badgesEl = container.querySelector('[data-role="badges"]');
+  const bgStatusEl = container.querySelector('[data-role="bg-status"]');
+  const opacityInput = container.querySelector("#ee-lg-opacity-range");
+  const opacityValueEl = container.querySelector('[data-role="opacity-value"]');
+  const stageEl = container.querySelector(".ee-lg-stage");
+  const barEl = container.querySelector(".ee-lg-demo-bar");
+  const thumbEl = container.querySelector(".ee-lg-demo-bar__thumb");
+  const tabButtons = Array.from(container.querySelectorAll(".ee-lg-demo-bar__tab"));
+  const surfaceEls = Array.from(container.querySelectorAll("[data-ee-lg-surface]"));
+  const renderState = () => {
+    current = deps.getSettings();
+    const live = deps.enhancer.getStats();
+    const weatherTag = current.weatherMode === "snow" ? "WebGL 3D \u96EA\u666F" : current.weatherMode === "rain" ? "WebGL \u771F\u5B9E\u96E8\u7A97" : "\u5E72\u71E5\u6E05\u900F\u73BB\u7483";
+    const engineLabel = live.engine === "svg" ? `${weatherTag} + SVG \u6298\u5C04` : live.engine === "opaque" ? "\u51CF\u5C11\u900F\u660E\u5EA6\uFF08\u5B9E\u8272\uFF09" : `${weatherTag} + \u78E8\u7802`;
+    badgesEl.innerHTML = `
+      <span class="ee-lg-badge">${engineLabel}</span>
+      <span class="ee-lg-badge">\u73BB\u7483\u63A7\u4EF6\uFF1A${live.managedCount}</span>
+      <span class="ee-lg-badge">\u590D\u7528\u6EE4\u955C\uFF1A${live.activeFilters}</span>
+    `;
+    stageEl.setAttribute("data-scene", stageTone);
+    for (const el of surfaceEls) {
+      el.setAttribute("data-ee-lg-override-mode", previewMode);
+    }
+    container.querySelectorAll("[data-weather-pick]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.weatherPick === current.weatherMode));
+    });
+    const bg = deps.getBackground();
+    bgStatusEl.textContent = bg.src ? `\u5DF2\u5BFC\u5165\uFF1A${bg.fileName || "\u81EA\u5B9A\u4E49\u56FE\u7247"}` : "\u5F53\u524D\u65E0\u80CC\u666F\uFF08\u7EAF\u51C0\u7D20\u5E95\uFF09";
+    container.querySelectorAll("[data-rain-pick]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.rainPick === current.rainIntensity));
+    });
+    container.querySelectorAll("[data-fog-pick]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.fogPick === current.windowFog));
+    });
+    container.querySelectorAll("[data-clarity-pick]").forEach((btn) => {
+      const presetKey = btn.dataset.clarityPick;
+      const matches = CLARITY_OPACITY_PRESETS[presetKey] === current.glassOpacity;
+      btn.setAttribute("aria-pressed", String(matches));
+    });
+    opacityInput.value = String(current.glassOpacity);
+    opacityValueEl.textContent = `${current.glassOpacity}%`;
+    container.querySelector('[data-action="mode-clear"]')?.setAttribute("aria-pressed", String(previewMode === "clear"));
+    container.querySelector('[data-action="mode-frosted"]')?.setAttribute("aria-pressed", String(previewMode === "frosted"));
+    container.querySelector('[data-action="stage-dark"]')?.setAttribute("aria-pressed", String(stageTone === "dark"));
+    container.querySelector('[data-action="stage-light"]')?.setAttribute("aria-pressed", String(stageTone === "light"));
+    deps.enhancer.scan();
+  };
+  const setActiveTab = (index, focus = false) => {
+    activeIndex = clamp(index, 0, TABS.length - 1);
+    tabButtons.forEach((btn, i) => {
+      const selected = i === activeIndex;
+      btn.setAttribute("aria-selected", selected ? "true" : "false");
+      btn.tabIndex = selected ? 0 : -1;
+      if (selected && focus) btn.focus();
+    });
+    const pct = activeIndex / TABS.length * 100;
+    thumbEl.style.width = `calc(${(100 / TABS.length).toFixed(4)}% - 8px)`;
+    thumbEl.style.left = `calc(${pct.toFixed(4)}% + 4px)`;
+    thumbEl.style.transform = "translate3d(0, 0, 0)";
+  };
+  let dragging = false;
+  let dragStartX = 0;
+  let dragStartIndex = 0;
+  let dragOffsetPx = 0;
+  const finishDrag = (commit) => {
+    if (!dragging) return;
+    dragging = false;
+    barEl.removeAttribute("data-dragging");
+    thumbEl.style.removeProperty("transition");
+    if (commit) {
+      const tabWidth = Math.max(1, barEl.clientWidth / TABS.length);
+      setActiveTab(dragStartIndex + Math.round(dragOffsetPx / tabWidth), false);
+    } else {
+      setActiveTab(dragStartIndex, false);
+    }
+    dragOffsetPx = 0;
+  };
+  const onBarPointerDown = (e) => {
+    if (e.button !== 0) return;
+    dragging = true;
+    dragStartX = e.clientX;
+    dragStartIndex = activeIndex;
+    dragOffsetPx = 0;
+    barEl.setAttribute("data-dragging", "true");
+    thumbEl.style.transition = "none";
+  };
+  const onWindowPointerMove = (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - dragStartX;
+    const maxLeft = -dragStartIndex * (barEl.clientWidth / TABS.length);
+    const maxRight = (TABS.length - 1 - dragStartIndex) * (barEl.clientWidth / TABS.length);
+    dragOffsetPx = clamp(dx, maxLeft, maxRight);
+    const stretch = 1 + clamp(Math.abs(dx) / 260, 0, 0.08);
+    thumbEl.style.transform = `translate3d(${dragOffsetPx.toFixed(1)}px, 0, 0) scaleX(${stretch.toFixed(3)}) scaleY(0.96)`;
+  };
+  const onWindowPointerUp = () => finishDrag(true);
+  const onWindowPointerCancel = () => finishDrag(false);
+  const onKeyDown = (e) => {
+    if (e.key === "Escape" && dragging) {
+      e.preventDefault();
+      finishDrag(false);
+      return;
+    }
+    if (!barEl.contains(document.activeElement)) return;
+    if (e.key === "ArrowRight") {
+      e.preventDefault();
+      setActiveTab((activeIndex + 1) % TABS.length, true);
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      setActiveTab((activeIndex - 1 + TABS.length) % TABS.length, true);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      setActiveTab(0, true);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      setActiveTab(TABS.length - 1, true);
+    }
+  };
+  const onContainerClick = (e) => {
+    const btn = e.target?.closest("button");
+    if (!btn) return;
+    if (btn.dataset.weatherPick) {
+      void deps.onPatchSettings({ weatherMode: btn.dataset.weatherPick }).then(() => renderState());
+      return;
+    }
+    if (btn.dataset.rainPick) {
+      void deps.onPatchSettings({ rainIntensity: btn.dataset.rainPick }).then(() => renderState());
+      return;
+    }
+    if (btn.dataset.fogPick) {
+      void deps.onPatchSettings({ windowFog: btn.dataset.fogPick }).then(() => renderState());
+      return;
+    }
+    if (btn.dataset.clarityPick) {
+      const preset = btn.dataset.clarityPick;
+      const presetOpacity = CLARITY_OPACITY_PRESETS[preset];
+      void deps.onPatchSettings({ glassClarity: preset, glassOpacity: presetOpacity }).then(() => renderState());
+      return;
+    }
+    const action = btn.dataset.action;
+    if (action === "mode-clear") {
+      previewMode = "clear";
+      void deps.onPatchSettings({ surfaceMode: "clear" }).then(() => renderState());
+    } else if (action === "mode-frosted") {
+      previewMode = "frosted";
+      void deps.onPatchSettings({ surfaceMode: "frosted" }).then(() => renderState());
+    } else if (action === "stage-dark") {
+      stageTone = "dark";
+      renderState();
+    } else if (action === "stage-light") {
+      stageTone = "light";
+      renderState();
+    } else if (action === "open-bg-window") {
+      deps.onOpenBackgroundWindow();
+    } else if (action === "run-scan") {
+      deps.onTriggerScan(stageEl);
+    } else if (btn.dataset.tabIndex !== void 0) {
+      setActiveTab(Number(btn.dataset.tabIndex), false);
+    }
+  };
+  const onOpacityInput = () => {
+    const raw = Number(opacityInput.value);
+    const val = clamp(Number.isFinite(raw) ? raw : 24, 0, 85);
+    opacityValueEl.textContent = `${val}%`;
+    deps.onPreviewOpacity(val);
+  };
+  const onOpacityChange = () => {
+    const raw = Number(opacityInput.value);
+    const val = clamp(Number.isFinite(raw) ? raw : 24, 0, 85);
+    opacityValueEl.textContent = `${val}%`;
+    void deps.onPatchSettings({ glassOpacity: val }).then(() => renderState());
+  };
+  opacityInput.addEventListener("input", onOpacityInput);
+  opacityInput.addEventListener("change", onOpacityChange);
+  barEl.addEventListener("pointerdown", onBarPointerDown);
+  container.addEventListener("click", onContainerClick);
+  container.addEventListener("keydown", onKeyDown);
+  window.addEventListener("pointermove", onWindowPointerMove, { passive: true });
+  window.addEventListener("pointerup", onWindowPointerUp);
+  window.addEventListener("pointercancel", onWindowPointerCancel);
+  setActiveTab(0, false);
+  renderState();
+  const unsubscribeExternal = deps.subscribe ? deps.subscribe(() => renderState()) : null;
+  return () => {
+    unsubscribeExternal?.();
+    opacityInput.removeEventListener("input", onOpacityInput);
+    opacityInput.removeEventListener("change", onOpacityChange);
+    barEl.removeEventListener("pointerdown", onBarPointerDown);
+    container.removeEventListener("click", onContainerClick);
+    container.removeEventListener("keydown", onKeyDown);
+    window.removeEventListener("pointermove", onWindowPointerMove);
+    window.removeEventListener("pointerup", onWindowPointerUp);
+    window.removeEventListener("pointercancel", onWindowPointerCancel);
+    container.classList.remove("ee-lg-inspector-root");
+  };
+}
+
+// src/rain-glass-gl.ts
+var VERTEX_SHADER_SRC = `
+attribute vec2 aPos;
+varying vec2 vUv;
+void main() {
+  vUv = aPos * 0.5 + 0.5;
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}
+`;
+var FRAGMENT_SHADER_SRC = `
+precision highp float;
+
+varying vec2 vUv;
+
+uniform sampler2D uTexSharp;
+uniform sampler2D uTexFoggy;
+uniform vec2 uResolution;
+uniform float uTime;
+uniform float uRainAmount;
+uniform float uFogAmount;
+uniform float uDark;
+uniform float uHasImage;
+uniform float uDim;
+uniform vec2 uPointer;
+
+vec3 N13(float p) {
+  vec3 p3 = fract(vec3(p) * vec3(0.1031, 0.11369, 0.13787));
+  p3 += dot(p3, p3.yzx + 19.19);
+  return fract(vec3((p3.x + p3.y) * p3.z, (p3.x + p3.z) * p3.y, (p3.y + p3.z) * p3.x));
+}
+
+float N(float t) {
+  return fract(sin(t * 12345.564) * 7658.76);
+}
+
+float Saw(float b, float t) {
+  return smoothstep(0.0, b, t) * smoothstep(1.0, b, t);
+}
+
+vec2 DropLayer(vec2 uv, float t) {
+  vec2 UV = uv;
+  uv.y += t * 0.72;
+
+  vec2 a = vec2(6.0, 1.0);
+  vec2 grid = a * 2.0;
+  vec2 id = floor(uv * grid);
+
+  float colShift = N(id.x);
+  uv.y += colShift;
+
+  id = floor(uv * grid);
+  vec3 n = N13(id.x * 35.2 + id.y * 2376.1);
+  vec2 st = fract(uv * grid) - vec2(0.5, 0.0);
+
+  float x = n.x - 0.5;
+  float y = UV.y * 20.0;
+  float wiggle = sin(y + sin(y));
+  x += wiggle * (0.5 - abs(x)) * (n.z - 0.5);
+  x *= 0.72;
+
+  float ti = fract(t + n.z);
+  y = (Saw(0.85, ti) - 0.5) * 0.9 + 0.5;
+  vec2 p = vec2(x, y);
+
+  float d = length((st - p) * a.yx);
+  float mainDrop = smoothstep(0.42, 0.0, d);
+
+  float r = sqrt(smoothstep(1.0, y, st.y));
+  float cd = abs(st.x - x);
+  float trail = smoothstep(0.23 * r, 0.15 * r * r, cd);
+  float trailFront = smoothstep(-0.02, 0.02, st.y - y);
+  trail *= trailFront * r * r;
+
+  y = UV.y;
+  float trail2 = smoothstep(0.2 * r, 0.0, cd);
+  float droplets = max(0.0, (sin(y * (1.0 - y) * 120.0) - st.y)) * trail2 * trailFront * n.z;
+  y = fract(y * 10.0) + (st.y - 0.5);
+  float dd = length(st - vec2(x, y));
+  droplets = smoothstep(0.32, 0.0, dd);
+
+  float m = mainDrop + droplets * r * trailFront;
+  return vec2(m, trail);
+}
+
+float StaticDrops(vec2 uv, float t) {
+  uv *= 34.0;
+  vec2 id = floor(uv);
+  uv = fract(uv) - 0.5;
+  vec3 n = N13(id.x * 107.45 + id.y * 3543.654);
+  vec2 p = (n.xy - 0.5) * 0.72;
+  float d = length(uv - p);
+  float fade = Saw(0.025, fract(t + n.z));
+  float c = smoothstep(0.32, 0.0, d) * fract(n.z * 10.0) * fade;
+  return c;
+}
+
+vec2 RainField(vec2 uv, float t, float rainAmount) {
+  float s = StaticDrops(uv, t * 0.18) * smoothstep(-0.2, 0.9, rainAmount);
+  vec2 layer1 = DropLayer(uv * 1.12, t * 0.24) * smoothstep(0.15, 0.85, rainAmount);
+  vec2 layer2 = DropLayer(uv * 1.78 + vec2(3.7, 1.9), t * 0.20) * smoothstep(0.35, 1.0, rainAmount);
+
+  float c = s + layer1.x + layer2.x;
+  c = smoothstep(0.28, 1.0, c);
+  float trail = max(layer1.y, layer2.y);
+  return vec2(c, trail);
+}
+
+void main() {
+  if (uRainAmount <= 0.01) {
+    gl_FragColor = vec4(0.0);
+    return;
+  }
+
+  vec2 aspectUv = (gl_FragCoord.xy - 0.5 * uResolution) / min(uResolution.x, uResolution.y);
+  vec2 texUv = vec2(vUv.x, 1.0 - vUv.y);
+  vec2 parallax = (uPointer - 0.5) * 0.010;
+  vec2 baseUv = clamp(texUv + parallax, 0.004, 0.996);
+
+  vec2 c = RainField(aspectUv, uTime, uRainAmount);
+  vec2 eps = vec2(0.0014, 0.0);
+  float cx = RainField(aspectUv + eps.xy, uTime, uRainAmount).x;
+  float cy = RainField(aspectUv + eps.yx, uTime, uRainAmount).x;
+  vec2 normal = vec2(cx - c.x, cy - c.x);
+  float edgeMag = length(normal);
+
+  vec3 N3 = normalize(vec3(normal * 7.5, 1.0));
+  vec3 lightTop = normalize(vec3(-0.42, 0.72, 0.56));
+  vec3 lightBottom = normalize(vec3(0.28, -0.78, 0.55));
+  float dropMask = smoothstep(0.04, 0.28, c.x);
+  float specTop = pow(max(dot(N3, lightTop), 0.0), 26.0) * dropMask;
+  float causticBottom = pow(max(dot(N3, lightBottom), 0.0), 10.0) * dropMask;
+  float rimEdge = smoothstep(0.06, 0.30, edgeMag) * dropMask;
+  float undersideShade = smoothstep(0.02, 0.16, -normal.y) * dropMask;
+
+  // Mode A: User imported an image -> refract that real image through convex droplets & wipe mist
+  if (uHasImage > 0.5) {
+    vec2 refractedUv = clamp(baseUv + normal * 0.28, 0.003, 0.997);
+    vec2 disp = normal * 0.016 * smoothstep(0.03, 0.22, edgeMag);
+    vec4 sharpCenter = texture2D(uTexSharp, refractedUv);
+    vec3 refractedSharp = vec3(
+      texture2D(uTexSharp, clamp(refractedUv + disp, 0.003, 0.997)).r,
+      sharpCenter.g,
+      texture2D(uTexSharp, clamp(refractedUv - disp, 0.003, 0.997)).b
+    );
+    vec4 fogSample = texture2D(uTexFoggy, baseUv);
+    float imgAlpha = max(sharpCenter.a, fogSample.a);
+    float clearMask = clamp(max(c.y * 0.92, smoothstep(0.03, 0.25, c.x)), 0.0, 1.0);
+    vec3 col = mix(refractedSharp, fogSample.rgb, uFogAmount * (1.0 - clearMask));
+    col *= (1.0 - uDim);
+    col *= 1.0 - undersideShade * mix(0.14, 0.26, uDark);
+    col += vec3(0.95, 0.97, 0.99) * specTop * mix(0.55, 0.78, uDark);
+    col += vec3(0.92, 0.95, 0.98) * causticBottom * mix(0.16, 0.28, uDark);
+    col += vec3(0.96, 0.98, 1.0) * rimEdge * mix(0.14, 0.22, uDark);
+    // Preserve transparency in letterboxed areas (contain mode) so desktop transparency shines through
+    float beadAlpha = clamp(specTop * 0.85 + causticBottom * 0.35 + rimEdge * 0.28 + undersideShade * 0.32, 0.0, 0.82);
+    float outAlpha = max(imgAlpha, beadAlpha);
+    vec3 outCol = clamp(col, 0.0, 1.0);
+    gl_FragColor = vec4(outCol * outAlpha, outAlpha);
+    return;
+  }
+
+  // Mode B: No custom image (or non-CORS image) -> transparent optical water beads over clean surface
+  float trailSheen = smoothstep(0.18, 0.88, c.y) * (1.0 - dropMask) * 0.10;
+  float highlight = specTop * mix(0.85, 0.95, uDark) + causticBottom * 0.35 + rimEdge * 0.28;
+  float shade = undersideShade * mix(0.32, 0.45, uDark);
+  float alpha = clamp(highlight + shade + trailSheen, 0.0, 0.82);
+  vec3 tint = highlight >= shade
+    ? vec3(0.97, 0.98, 1.0)
+    : mix(vec3(0.28, 0.34, 0.40), vec3(0.02, 0.04, 0.06), uDark);
+  gl_FragColor = vec4(tint * alpha, alpha);
+}
+`;
+var SNOW_VERTEX_SHADER_SRC = `
+precision highp float;
+
+attribute vec4 aSeed0; // x0, y0, depth (0.08=near .. 1.0=far), sizeBias
+attribute vec4 aSeed1; // fallSpeed, driftFreq, phase, spinSpeed
+
+uniform float uTime;
+uniform float uDpr;
+uniform float uWind;
+uniform vec2 uResolution;
+uniform vec2 uPointer;
+
+varying float vBlur;
+varying float vAlpha;
+varying float vAngle;
+varying float vDepth;
+varying float vShapeSeed;
+
+void main() {
+  float depth = aSeed0.z;
+  float invZ = 1.0 / (0.38 + depth * 1.65);
+
+  float gust = sin(uTime * 0.28 + depth * 4.0) * 0.08;
+  float sway = sin(uTime * aSeed1.y + aSeed1.z) * (0.045 + 0.04 * aSeed0.w) * invZ;
+  float windX = (uWind + gust) * uTime * 0.14 * invZ;
+  float fallY = aSeed1.x * uTime * 0.16 * invZ;
+
+  float px = (uPointer.x - 0.5) * -0.18 * invZ;
+  float py = (uPointer.y - 0.5) * 0.11 * invZ;
+
+  float x = mod(aSeed0.x + windX + sway + px + 1.25, 2.5) - 1.25;
+  float y = mod(aSeed0.y - fallY + py + 1.25, 2.5) - 1.25;
+
+  float nearBlur = smoothstep(0.42, 0.08, depth);
+  float farBlur = smoothstep(0.42, 1.0, depth);
+  vBlur = clamp(nearBlur * 0.95 + farBlur * 0.35, 0.0, 1.0);
+  vDepth = depth;
+  vAngle = aSeed1.z + uTime * aSeed1.w;
+  vShapeSeed = fract(aSeed0.x * 13.7 + aSeed1.z * 7.3);
+
+  float frameScale = clamp(min(uResolution.x, uResolution.y) / 900.0, 0.75, 1.5);
+  float basePx = (1.6 + aSeed0.w * 4.4) * invZ * frameScale;
+  float bokehPx = nearBlur * (9.0 + aSeed0.w * 18.0) * frameScale;
+  gl_PointSize = clamp((basePx + bokehPx) * uDpr, 1.4, 46.0);
+
+  float baseAlpha = mix(0.86, 0.28, farBlur);
+  vAlpha = baseAlpha * (1.0 - nearBlur * 0.56) * (0.65 + 0.35 * aSeed0.w);
+
+  gl_Position = vec4(x, y, 0.0, 1.0);
+}
+`;
+var SNOW_FRAGMENT_SHADER_SRC = `
+precision highp float;
+
+uniform float uDark;
+uniform float uHasImage;
+
+varying float vBlur;
+varying float vAlpha;
+varying float vAngle;
+varying float vDepth;
+varying float vShapeSeed;
+
+float hexPlate(vec2 p) {
+  vec2 q = abs(p);
+  return max(q.x * 0.866025 + q.y * 0.5, q.y);
+}
+
+void main() {
+  vec2 p = gl_PointCoord * 2.0 - 1.0;
+  float r = length(p);
+  if (r > 1.0) discard;
+
+  float c1 = cos(vAngle);
+  float s1 = sin(vAngle);
+  vec2 p1 = mat2(c1, -s1, s1, c1) * p;
+
+  float a2 = vAngle * 0.65 + 0.52 + vShapeSeed * 0.8;
+  float c2 = cos(a2);
+  float s2 = sin(a2);
+  vec2 p2 = mat2(c2, -s2, s2, c2) * (p * vec2(1.08, 0.92));
+
+  float facet = min(hexPlate(p1), hexPlate(p2) * 1.06);
+  float shapeDist = mix(facet, r, clamp(vBlur * 0.85, 0.0, 1.0));
+
+  float edgeSoft = mix(0.24, 0.72, vBlur);
+  float mask = smoothstep(0.96, 0.96 - edgeSoft, shapeDist);
+  float core = smoothstep(0.62, 0.0, r) * (1.0 - vBlur * 0.75);
+  float bokehRing = smoothstep(0.35, 0.82, r) * smoothstep(1.0, 0.78, r) * vBlur * 0.25;
+
+  float finalAlpha = clamp((mask * 0.84 + core * 0.24 + bokehRing) * vAlpha, 0.0, 0.92);
+
+  // Over dark mode or custom image: bright crisp snow; over plain light canvas: subtle cool-silver flake contrast
+  vec3 brightFlake = mix(vec3(0.88, 0.92, 0.96), vec3(1.0, 1.0, 1.0), core + (1.0 - vDepth) * 0.25);
+  vec3 daylightFlake = mix(vec3(0.64, 0.70, 0.76), vec3(0.96, 0.98, 1.0), smoothstep(0.80, 0.18, r));
+  float useBright = max(uDark, uHasImage * 0.85);
+  vec3 col = mix(daylightFlake, brightFlake, useBright);
+
+  gl_FragColor = vec4(col * finalAlpha, finalAlpha);
+}
+`;
+var MAX_SNOW_PARTICLES = 2800;
+var RAIN_AMOUNT_MAP = {
+  off: 0,
+  light: 0.38,
+  medium: 0.74,
+  heavy: 1
+};
+var SNOW_COUNT_MAP = {
+  off: 0,
+  light: 900,
+  medium: 1850,
+  heavy: MAX_SNOW_PARTICLES
+};
+var FOG_AMOUNT_MAP = {
+  low: 0.34,
+  medium: 0.62,
+  high: 0.86
+};
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = a + 1831565813 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function buildSnowParticleBuffer(count = MAX_SNOW_PARTICLES) {
+  const rand = mulberry32(20261222);
+  const data = new Float32Array(count * 8);
+  for (let i = 0; i < count; i++) {
+    const o = i * 8;
+    const x0 = (rand() - 0.5) * 2.5;
+    const y0 = (rand() - 0.5) * 2.5;
+    const depth = 0.08 + Math.pow(rand(), 0.78) * 0.92;
+    const sizeBias = Math.pow(rand(), 2.2);
+    const fallSpeed = 0.55 + rand() * 0.85;
+    const driftFreq = 0.45 + rand() * 1.15;
+    const phase = rand() * Math.PI * 2;
+    const spinSpeed = (rand() - 0.5) * 1.9;
+    data[o] = x0;
+    data[o + 1] = y0;
+    data[o + 2] = depth;
+    data[o + 3] = sizeBias;
+    data[o + 4] = fallSpeed;
+    data[o + 5] = driftFreq;
+    data[o + 6] = phase;
+    data[o + 7] = spinSpeed;
+  }
+  return data;
+}
+function rasterizeUserImage(doc, img, fit, viewW, viewH) {
+  const tw = 960;
+  const th = Math.max(360, Math.round(tw * viewH / Math.max(1, viewW)));
+  const sharp = doc.createElement("canvas");
+  sharp.width = tw;
+  sharp.height = th;
+  const sCtx = sharp.getContext("2d");
+  const iw = img.naturalWidth || img.width || tw;
+  const ih = img.naturalHeight || img.height || th;
+  const scale = fit === "contain" ? Math.min(tw / iw, th / ih) : Math.max(tw / iw, th / ih);
+  const dw = iw * scale;
+  const dh = ih * scale;
+  const dx = (tw - dw) * 0.5;
+  const dy = (th - dh) * 0.5;
+  sCtx.clearRect(0, 0, tw, th);
+  sCtx.drawImage(img, dx, dy, dw, dh);
+  const foggy = doc.createElement("canvas");
+  foggy.width = tw;
+  foggy.height = th;
+  const fCtx = foggy.getContext("2d");
+  fCtx.clearRect(0, 0, tw, th);
+  fCtx.filter = "blur(14px)";
+  fCtx.drawImage(sharp, -18, -18, tw + 36, th + 36);
+  fCtx.filter = "none";
+  fCtx.globalCompositeOperation = "source-atop";
+  fCtx.fillStyle = "rgba(255, 255, 255, 0.06)";
+  fCtx.fillRect(0, 0, tw, th);
+  fCtx.globalCompositeOperation = "source-over";
+  return { sharp, foggy };
+}
+var RainWindowGL = class {
+  doc;
+  canvas = null;
+  gl = null;
+  bgProgram = null;
+  quadBuf = null;
+  bgPosLoc = -1;
+  bgUniforms = {};
+  texSharp = null;
+  texFoggy = null;
+  hasGlImageTexture = false;
+  snowProgram = null;
+  snowBuf = null;
+  snowSeed0Loc = -1;
+  snowSeed1Loc = -1;
+  snowUniforms = {};
+  rafId = 0;
+  startTs = 0;
+  dpr = 1;
+  pointerX = 0.5;
+  pointerY = 0.5;
+  targetPointerX = 0.5;
+  targetPointerY = 0.5;
+  weather;
+  intensity;
+  fog;
+  reducedMotion;
+  bgSrc = null;
+  bgFit = "cover";
+  bgDim = 0;
+  loadedImg = null;
+  imageLoadToken = 0;
+  onResizeBound;
+  onPointerMoveBound;
+  onContextLostBound;
+  onContextRestoredBound;
+  constructor(doc, weather, intensity, fog, reducedMotion) {
+    this.doc = doc;
+    this.weather = weather;
+    this.intensity = intensity;
+    this.fog = fog;
+    this.reducedMotion = reducedMotion;
+    this.onResizeBound = () => this.resize();
+    this.onPointerMoveBound = (e) => {
+      if (window.innerWidth > 0 && window.innerHeight > 0) {
+        this.targetPointerX = e.clientX / window.innerWidth;
+        this.targetPointerY = e.clientY / window.innerHeight;
+      }
+    };
+    this.onContextLostBound = (e) => {
+      e.preventDefault();
+      if (this.rafId) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = 0;
+      }
+    };
+    this.onContextRestoredBound = () => {
+      this.restoreContext();
+    };
+  }
+  start() {
+    if (typeof window === "undefined") return false;
+    if (this.canvas?.isConnected && this.gl && !this.gl.isContextLost()) {
+      return true;
+    }
+    if (this.canvas) {
+      this.canvas.removeEventListener("webglcontextlost", this.onContextLostBound);
+      this.canvas.removeEventListener("webglcontextrestored", this.onContextRestoredBound);
+      this.canvas.remove();
+      this.canvas = null;
+    }
+    const canvas = this.doc.createElement("canvas");
+    canvas.id = "edgeever-liquid-glass-rain-window";
+    canvas.setAttribute("aria-hidden", "true");
+    canvas.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:0;";
+    const customBg = this.doc.getElementById("edgeever-liquid-glass-custom-bg");
+    if (customBg && customBg.parentElement) {
+      customBg.insertAdjacentElement("afterend", canvas);
+    } else {
+      (this.doc.body ?? this.doc.documentElement).prepend(canvas);
+    }
+    this.canvas = canvas;
+    canvas.addEventListener("webglcontextlost", this.onContextLostBound, false);
+    canvas.addEventListener("webglcontextrestored", this.onContextRestoredBound, false);
+    const gl = canvas.getContext("webgl", {
+      alpha: true,
+      premultipliedAlpha: true,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      powerPreference: "high-performance"
+    });
+    if (!gl) {
+      canvas.removeEventListener("webglcontextlost", this.onContextLostBound);
+      canvas.removeEventListener("webglcontextrestored", this.onContextRestoredBound);
+      canvas.remove();
+      this.canvas = null;
+      return false;
+    }
+    this.gl = gl;
+    if (!this.initPipelines(gl)) {
+      this.gl = null;
+      canvas.removeEventListener("webglcontextlost", this.onContextLostBound);
+      canvas.removeEventListener("webglcontextrestored", this.onContextRestoredBound);
+      canvas.remove();
+      this.canvas = null;
+      return false;
+    }
+    this.ensureDummyTextures(gl);
+    this.resize();
+    window.addEventListener("resize", this.onResizeBound, { passive: true });
+    window.addEventListener("pointermove", this.onPointerMoveBound, { passive: true });
+    this.startTs = performance.now();
+    this.renderFrame(12.4);
+    this.syncLoop();
+    return true;
+  }
+  setBackgroundImage(src, fit, dim) {
+    const srcChanged = src !== this.bgSrc;
+    const fitChanged = fit !== this.bgFit;
+    this.bgSrc = src;
+    this.bgFit = fit;
+    this.bgDim = dim / 100;
+    if (!src) {
+      this.imageLoadToken++;
+      this.loadedImg = null;
+      this.hasGlImageTexture = false;
+      if (this.gl) this.ensureDummyTextures(this.gl);
+      this.renderFrame((performance.now() - this.startTs) / 1e3 + 12.4);
+      return;
+    }
+    if (!srcChanged && fitChanged && this.loadedImg) {
+      this.uploadLoadedImageTexture();
+      this.renderFrame((performance.now() - this.startTs) / 1e3 + 12.4);
+      return;
+    }
+    if (!srcChanged) {
+      this.renderFrame((performance.now() - this.startTs) / 1e3 + 12.4);
+      return;
+    }
+    const token = ++this.imageLoadToken;
+    const img = new Image();
+    if (!src.startsWith("data:")) img.crossOrigin = "anonymous";
+    img.onload = () => {
+      if (token !== this.imageLoadToken) return;
+      this.loadedImg = img;
+      this.uploadLoadedImageTexture();
+      this.renderFrame((performance.now() - this.startTs) / 1e3 + 12.4);
+    };
+    img.onerror = () => {
+      if (token !== this.imageLoadToken) return;
+      this.loadedImg = null;
+      this.hasGlImageTexture = false;
+      if (this.gl) this.ensureDummyTextures(this.gl);
+      this.renderFrame((performance.now() - this.startTs) / 1e3 + 12.4);
+    };
+    img.src = src;
+  }
+  update(weather, intensity, fog, reducedMotion) {
+    this.weather = weather;
+    this.intensity = intensity;
+    this.fog = fog;
+    this.reducedMotion = reducedMotion;
+    if (!this.gl || this.gl.isContextLost()) return;
+    this.renderFrame((performance.now() - this.startTs) / 1e3 + 12.4);
+    this.syncLoop();
+  }
+  /** Re-mounts or resumes WebGL overlay cleanly when returning from screen switch without clearing valid frames. */
+  resume() {
+    if (typeof window === "undefined") return;
+    if (!this.canvas || !this.canvas.isConnected) {
+      const savedSrc = this.bgSrc;
+      const savedFit = this.bgFit;
+      const savedDim = Math.round(this.bgDim * 100);
+      this.dispose();
+      this.start();
+      if (savedSrc) this.setBackgroundImage(savedSrc, savedFit, savedDim);
+      return;
+    }
+    if (!this.gl || this.gl.isContextLost()) {
+      return;
+    }
+    this.resize(false);
+    this.syncLoop();
+  }
+  restoreContext() {
+    if (!this.canvas) return;
+    const gl = this.canvas.getContext("webgl", {
+      alpha: true,
+      premultipliedAlpha: true,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      powerPreference: "high-performance"
+    });
+    if (!gl) return;
+    this.gl = gl;
+    this.texSharp = null;
+    this.texFoggy = null;
+    this.hasGlImageTexture = false;
+    if (!this.initPipelines(gl)) {
+      this.gl = null;
+      return;
+    }
+    this.ensureDummyTextures(gl);
+    if (this.loadedImg) {
+      this.uploadLoadedImageTexture();
+    }
+    this.resize();
+    this.syncLoop();
+  }
+  isAnimated() {
+    if (this.reducedMotion) return false;
+    if (this.weather === "dry" || this.intensity === "off") return false;
+    return true;
+  }
+  syncLoop() {
+    if (!this.isAnimated()) {
+      if (this.rafId) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = 0;
+      }
+      return;
+    }
+    if (!this.rafId && this.canvas && this.gl) {
+      this.loop();
+    }
+  }
+  compileProgram(gl, vsSrc, fsSrc) {
+    const compile = (type, src) => {
+      const sh = gl.createShader(type);
+      if (!sh) return null;
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        gl.deleteShader(sh);
+        return null;
+      }
+      return sh;
+    };
+    const vs = compile(gl.VERTEX_SHADER, vsSrc);
+    const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+    if (!vs || !fs) {
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
+      return null;
+    }
+    const prog = gl.createProgram();
+    if (!prog) {
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      return null;
+    }
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog);
+      return null;
+    }
+    return prog;
+  }
+  initPipelines(gl) {
+    const bgProg = this.compileProgram(gl, VERTEX_SHADER_SRC, FRAGMENT_SHADER_SRC);
+    const snowProg = this.compileProgram(gl, SNOW_VERTEX_SHADER_SRC, SNOW_FRAGMENT_SHADER_SRC);
+    if (!bgProg || !snowProg) {
+      if (bgProg) gl.deleteProgram(bgProg);
+      if (snowProg) gl.deleteProgram(snowProg);
+      return false;
+    }
+    this.bgProgram = bgProg;
+    this.quadBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+      gl.STATIC_DRAW
+    );
+    this.bgPosLoc = gl.getAttribLocation(bgProg, "aPos");
+    for (const name of [
+      "uTexSharp",
+      "uTexFoggy",
+      "uResolution",
+      "uTime",
+      "uRainAmount",
+      "uFogAmount",
+      "uDark",
+      "uHasImage",
+      "uDim",
+      "uPointer"
+    ]) {
+      this.bgUniforms[name] = gl.getUniformLocation(bgProg, name);
+    }
+    this.snowProgram = snowProg;
+    this.snowBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.snowBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, buildSnowParticleBuffer(MAX_SNOW_PARTICLES), gl.STATIC_DRAW);
+    this.snowSeed0Loc = gl.getAttribLocation(snowProg, "aSeed0");
+    this.snowSeed1Loc = gl.getAttribLocation(snowProg, "aSeed1");
+    for (const name of ["uTime", "uDpr", "uWind", "uResolution", "uPointer", "uDark", "uHasImage"]) {
+      this.snowUniforms[name] = gl.getUniformLocation(snowProg, name);
+    }
+    return true;
+  }
+  ensureDummyTextures(gl) {
+    const pixel = new Uint8Array([128, 128, 128, 255]);
+    const make1x1 = () => {
+      const tex = gl.createTexture();
+      if (!tex) return null;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return tex;
+    };
+    if (this.texSharp) gl.deleteTexture(this.texSharp);
+    if (this.texFoggy) gl.deleteTexture(this.texFoggy);
+    this.texSharp = make1x1();
+    this.texFoggy = make1x1();
+  }
+  uploadLoadedImageTexture() {
+    const gl = this.gl;
+    if (!gl || !this.loadedImg) return;
+    try {
+      const { sharp, foggy } = rasterizeUserImage(
+        this.doc,
+        this.loadedImg,
+        this.bgFit,
+        window.innerWidth || 1280,
+        window.innerHeight || 800
+      );
+      const upload = (source) => {
+        const tex = gl.createTexture();
+        if (!tex) return null;
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+        return tex;
+      };
+      const nextSharp = upload(sharp);
+      const nextFoggy = upload(foggy);
+      if (nextSharp && nextFoggy) {
+        if (this.texSharp) gl.deleteTexture(this.texSharp);
+        if (this.texFoggy) gl.deleteTexture(this.texFoggy);
+        this.texSharp = nextSharp;
+        this.texFoggy = nextFoggy;
+        this.hasGlImageTexture = true;
+      }
+    } catch {
+      this.hasGlImageTexture = false;
+      this.ensureDummyTextures(gl);
+    }
+  }
+  resize(forceRedraw = true) {
+    if (!this.canvas) return;
+    this.dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    const w = Math.max(320, Math.round(window.innerWidth * this.dpr));
+    const h = Math.max(240, Math.round(window.innerHeight * this.dpr));
+    const sizeChanged = this.canvas.width !== w || this.canvas.height !== h;
+    if (!sizeChanged) {
+      if (forceRedraw && this.gl && !this.gl.isContextLost()) {
+        this.renderFrame((performance.now() - this.startTs) / 1e3 + 12.4);
+      }
+      return;
+    }
+    this.canvas.width = w;
+    this.canvas.height = h;
+    if (this.gl && !this.gl.isContextLost()) {
+      this.gl.viewport(0, 0, w, h);
+      if (this.loadedImg) this.uploadLoadedImageTexture();
+      this.renderFrame((performance.now() - this.startTs) / 1e3 + 12.4);
+    }
+  }
+  renderFrame(elapsedSec) {
+    const gl = this.gl;
+    if (!gl || !this.canvas) return;
+    this.pointerX += (this.targetPointerX - this.pointerX) * 0.08;
+    this.pointerY += (this.targetPointerY - this.pointerY) * 0.08;
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (this.weather === "dry" || this.intensity === "off") return;
+    const dark = this.doc.documentElement.classList.contains("dark") ? 1 : 0;
+    if (this.weather === "rain" && this.bgProgram && this.texSharp && this.texFoggy) {
+      const rainAmt = RAIN_AMOUNT_MAP[this.intensity];
+      if (rainAmt > 0.01) {
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.useProgram(this.bgProgram);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
+        if (this.snowSeed0Loc >= 0) gl.disableVertexAttribArray(this.snowSeed0Loc);
+        if (this.snowSeed1Loc >= 0) gl.disableVertexAttribArray(this.snowSeed1Loc);
+        gl.enableVertexAttribArray(this.bgPosLoc);
+        gl.vertexAttribPointer(this.bgPosLoc, 2, gl.FLOAT, false, 0, 0);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.texSharp);
+        gl.uniform1i(this.bgUniforms.uTexSharp, 0);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, this.texFoggy);
+        gl.uniform1i(this.bgUniforms.uTexFoggy, 1);
+        gl.uniform2f(this.bgUniforms.uResolution, this.canvas.width, this.canvas.height);
+        gl.uniform1f(this.bgUniforms.uTime, elapsedSec);
+        gl.uniform1f(this.bgUniforms.uRainAmount, rainAmt);
+        gl.uniform1f(this.bgUniforms.uFogAmount, FOG_AMOUNT_MAP[this.fog]);
+        gl.uniform1f(this.bgUniforms.uDark, dark);
+        gl.uniform1f(this.bgUniforms.uHasImage, this.hasGlImageTexture ? 1 : 0);
+        gl.uniform1f(this.bgUniforms.uDim, this.bgDim);
+        gl.uniform2f(this.bgUniforms.uPointer, this.pointerX, this.pointerY);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+        gl.disable(gl.BLEND);
+      }
+      return;
+    }
+    const snowCount = this.weather === "snow" ? SNOW_COUNT_MAP[this.intensity] : 0;
+    if (snowCount > 0 && this.snowProgram && this.snowBuf) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(this.snowProgram);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.snowBuf);
+      const stride = 8 * 4;
+      if (this.bgPosLoc >= 0 && this.bgPosLoc !== this.snowSeed0Loc && this.bgPosLoc !== this.snowSeed1Loc) {
+        gl.disableVertexAttribArray(this.bgPosLoc);
+      }
+      gl.enableVertexAttribArray(this.snowSeed0Loc);
+      gl.vertexAttribPointer(this.snowSeed0Loc, 4, gl.FLOAT, false, stride, 0);
+      gl.enableVertexAttribArray(this.snowSeed1Loc);
+      gl.vertexAttribPointer(this.snowSeed1Loc, 4, gl.FLOAT, false, stride, 4 * 4);
+      const wind = this.intensity === "heavy" ? 0.85 : this.intensity === "light" ? 0.32 : 0.55;
+      gl.uniform1f(this.snowUniforms.uTime, elapsedSec);
+      gl.uniform1f(this.snowUniforms.uDpr, this.dpr);
+      gl.uniform1f(this.snowUniforms.uWind, wind);
+      gl.uniform2f(this.snowUniforms.uResolution, this.canvas.width, this.canvas.height);
+      gl.uniform2f(this.snowUniforms.uPointer, this.pointerX, this.pointerY);
+      gl.uniform1f(this.snowUniforms.uDark, dark);
+      gl.uniform1f(this.snowUniforms.uHasImage, this.bgSrc ? 1 : 0);
+      gl.drawArrays(gl.POINTS, 0, snowCount);
+      gl.disable(gl.BLEND);
+    }
+  }
+  loop() {
+    const tick = (now) => {
+      if (!this.canvas || !this.gl || !this.isAnimated()) {
+        this.rafId = 0;
+        return;
+      }
+      if (this.doc.visibilityState !== "hidden") {
+        this.renderFrame((now - this.startTs) / 1e3 + 12.4);
+      }
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+  dispose() {
+    this.imageLoadToken++;
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("resize", this.onResizeBound);
+      window.removeEventListener("pointermove", this.onPointerMoveBound);
+    }
+    if (this.gl) {
+      if (this.texSharp) this.gl.deleteTexture(this.texSharp);
+      if (this.texFoggy) this.gl.deleteTexture(this.texFoggy);
+      if (this.quadBuf) this.gl.deleteBuffer(this.quadBuf);
+      if (this.snowBuf) this.gl.deleteBuffer(this.snowBuf);
+      if (this.bgProgram) this.gl.deleteProgram(this.bgProgram);
+      if (this.snowProgram) this.gl.deleteProgram(this.snowProgram);
+      this.gl = null;
+    }
+    this.texSharp = null;
+    this.texFoggy = null;
+    this.quadBuf = null;
+    this.snowBuf = null;
+    this.bgProgram = null;
+    this.snowProgram = null;
+    this.hasGlImageTexture = false;
+    this.loadedImg = null;
+    if (this.canvas) {
+      this.canvas.removeEventListener("webglcontextlost", this.onContextLostBound);
+      this.canvas.removeEventListener("webglcontextrestored", this.onContextRestoredBound);
+      this.canvas.remove();
+    }
+    this.canvas = null;
+  }
+};
+
+// src/scan-effect.ts
+var smoothstep = (v, a, b) => {
+  const x = Math.min(1, Math.max(0, (v - a) / (b - a)));
+  return x * x * (3 - 2 * x);
+};
+function computeScanPose(elapsedSec, reducedMotion = false) {
+  if (reducedMotion || elapsedSec >= 1.05) {
+    return { beam: 0, reveal: 1, alpha: 0, detail: 1, finished: true };
+  }
+  const t = Math.max(0, elapsedSec);
+  const reveal = smoothstep(t, 0.1, 0.96);
+  const beam = smoothstep(t, 0, 0.16) * (1 - smoothstep(t, 0.8, 0.96));
+  const detail = smoothstep(t, 0.22, 0.98);
+  const alpha = smoothstep(t, 0, 0.12) * (1 - smoothstep(t, 0.86, 1.02));
+  return { beam, reveal, alpha, detail, finished: false };
+}
+var OpticalScanController = class {
+  doc;
+  overlay = null;
+  beamEl = null;
+  trailEl = null;
+  rafId = 0;
+  startTs = 0;
+  activeRect = null;
+  enabled;
+  reducedMotion;
+  constructor(doc, enabled, reducedMotion) {
+    this.doc = doc;
+    this.enabled = enabled;
+    this.reducedMotion = reducedMotion;
+  }
+  update(enabled, reducedMotion) {
+    this.enabled = enabled;
+    this.reducedMotion = reducedMotion;
+    if (!enabled || reducedMotion) this.clear();
+  }
+  triggerOnElement(el) {
+    if (!this.enabled || this.reducedMotion || !el || typeof window === "undefined") return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 48 || rect.height < 36) return;
+    const radius = Number.parseFloat(window.getComputedStyle(el).borderRadius || "24") || 24;
+    this.activeRect = {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+      radius
+    };
+    this.ensureOverlay();
+    this.startTs = performance.now();
+    this.runLoop();
+  }
+  ensureOverlay() {
+    if (this.overlay?.isConnected) return;
+    const overlay = this.doc.createElement("div");
+    overlay.id = "edgeever-liquid-glass-scan";
+    overlay.setAttribute("aria-hidden", "true");
+    overlay.style.cssText = "position:fixed;pointer-events:none;z-index:46;overflow:hidden;display:none;";
+    const trail = this.doc.createElement("div");
+    trail.style.cssText = "position:absolute;left:0;right:0;height:84px;pointer-events:none;";
+    const beam = this.doc.createElement("div");
+    beam.style.cssText = "position:absolute;left:0;right:0;height:2px;pointer-events:none;";
+    overlay.append(trail, beam);
+    (this.doc.body ?? this.doc.documentElement).appendChild(overlay);
+    this.overlay = overlay;
+    this.trailEl = trail;
+    this.beamEl = beam;
+  }
+  runLoop() {
+    if (this.rafId) cancelAnimationFrame(this.rafId);
+    const step = (now) => {
+      if (!this.overlay || !this.beamEl || !this.trailEl || !this.activeRect) {
+        this.rafId = 0;
+        return;
+      }
+      const elapsed = (now - this.startTs) / 1e3;
+      const pose = computeScanPose(elapsed, this.reducedMotion);
+      if (pose.finished) {
+        this.clear();
+        return;
+      }
+      const r = this.activeRect;
+      const y = r.height * pose.reveal;
+      const isDark = this.doc.documentElement.classList.contains("dark");
+      const coreColor = isDark ? "rgba(242, 246, 250, 0.88)" : "rgba(255, 255, 255, 0.94)";
+      const glowColor = isDark ? "rgba(215, 224, 232, 0.24)" : "rgba(255, 255, 255, 0.34)";
+      const trailMid = isDark ? "rgba(220, 228, 236, 0.08)" : "rgba(255, 255, 255, 0.14)";
+      this.overlay.style.display = "block";
+      this.overlay.style.left = `${r.left}px`;
+      this.overlay.style.top = `${r.top}px`;
+      this.overlay.style.width = `${r.width}px`;
+      this.overlay.style.height = `${r.height}px`;
+      this.overlay.style.borderRadius = `${r.radius}px`;
+      this.overlay.style.opacity = pose.alpha.toFixed(3);
+      this.beamEl.style.top = `${Math.max(0, y - 1)}px`;
+      this.beamEl.style.opacity = pose.beam.toFixed(3);
+      this.beamEl.style.background = `linear-gradient(90deg, transparent 0%, ${coreColor} 22%, #FFFFFF 50%, ${coreColor} 78%, transparent 100%)`;
+      this.beamEl.style.boxShadow = `0 0 18px ${glowColor}, 0 0 6px ${coreColor}`;
+      this.trailEl.style.top = `${y - 84}px`;
+      this.trailEl.style.opacity = (pose.beam * 0.9).toFixed(3);
+      this.trailEl.style.background = `linear-gradient(180deg, transparent 0%, ${trailMid} 76%, ${glowColor} 100%)`;
+      this.rafId = requestAnimationFrame(step);
+    };
+    this.rafId = requestAnimationFrame(step);
+  }
+  clear() {
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+    if (this.overlay) this.overlay.style.display = "none";
+    this.activeRect = null;
+  }
+  dispose() {
+    this.clear();
+    this.overlay?.remove();
+    this.overlay = null;
+    this.beamEl = null;
+    this.trailEl = null;
+  }
+};
+
+// src/index.ts
+var INSPECTOR_PANEL_ID = "liquid-glass-inspector";
+var BACKGROUND_PANEL_ID = "liquid-glass-background";
+async function loadSettings(context) {
+  const [
+    surfaceMode,
+    refractionStrength,
+    weatherMode,
+    rainIntensity,
+    glassClarity,
+    glassOpacity,
+    windowFog,
+    opticalScan,
+    desktopWindowMaterial,
+    desktopMaterialMode
+  ] = await Promise.all([
+    context.settings.get("surface_mode").catch(() => null),
+    context.settings.get("refraction_strength").catch(() => null),
+    context.settings.get("weather_mode").catch(() => null),
+    context.settings.get("rain_intensity").catch(() => null),
+    context.settings.get("glass_clarity").catch(() => null),
+    context.settings.get("glass_opacity").catch(() => null),
+    context.settings.get("window_fog").catch(() => null),
+    context.settings.get("optical_scan").catch(() => null),
+    context.settings.get("desktop_window_material").catch(() => null),
+    context.settings.get("desktop_material_mode").catch(() => null)
+  ]);
+  const resolvedClarity = glassClarity === "ultra-clear" || glassClarity === "crystal" || glassClarity === "balanced" ? glassClarity : DEFAULT_SETTINGS.glassClarity;
+  const resolvedOpacity = parseGlassOpacity(
+    glassOpacity,
+    CLARITY_OPACITY_PRESETS[resolvedClarity]
+  );
+  return {
+    surfaceMode: surfaceMode === "clear" || surfaceMode === "frosted" ? surfaceMode : DEFAULT_SETTINGS.surfaceMode,
+    refractionStrength: refractionStrength === "subtle" || refractionStrength === "balanced" || refractionStrength === "pronounced" ? refractionStrength : DEFAULT_SETTINGS.refractionStrength,
+    weatherMode: weatherMode === "rain" || weatherMode === "snow" || weatherMode === "dry" ? weatherMode : DEFAULT_SETTINGS.weatherMode,
+    rainIntensity: rainIntensity === "off" || rainIntensity === "light" || rainIntensity === "medium" || rainIntensity === "heavy" ? rainIntensity : DEFAULT_SETTINGS.rainIntensity,
+    glassClarity: resolvedClarity,
+    glassOpacity: resolvedOpacity,
+    windowFog: windowFog === "low" || windowFog === "medium" || windowFog === "high" ? windowFog : DEFAULT_SETTINGS.windowFog,
+    opticalScan: typeof opticalScan === "boolean" ? opticalScan : DEFAULT_SETTINGS.opticalScan,
+    desktopWindowMaterial: typeof desktopWindowMaterial === "boolean" ? desktopWindowMaterial : DEFAULT_SETTINGS.desktopWindowMaterial,
+    desktopMaterialMode: desktopMaterialMode === "mica" || desktopMaterialMode === "glass" || desktopMaterialMode === "none" ? desktopMaterialMode : DEFAULT_SETTINGS.desktopMaterialMode
+  };
+}
+var activeDispose = null;
+var plugin = {
+  async activate(context) {
+    if (activeDispose) {
+      activeDispose();
+      activeDispose = null;
+    }
+    let [settings, customBg] = await Promise.all([
+      loadSettings(context),
+      loadCustomBackground(context)
+    ]);
+    let env = readEnvironmentState();
+    const bgLayer = new CustomBackgroundLayer(document, customBg);
+    bgLayer.start();
+    const scanCtrl = new OpticalScanController(document, settings.opticalScan, env.reducedMotion);
+    const rainWindow = new RainWindowGL(
+      document,
+      settings.weatherMode,
+      settings.rainIntensity,
+      settings.windowFog,
+      env.reducedMotion
+    );
+    rainWindow.start();
+    rainWindow.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+    const enhancer = new EdgeEverGlassEnhancer(document, settings, env, (overlayEl) => {
+      if (settings.opticalScan) scanCtrl.triggerOnElement(overlayEl);
+    });
+    enhancer.start();
+    let desktopMaterialApplied = null;
+    let lastReassertTs = 0;
+    const syncDesktopWindowMaterial = async (force = false) => {
+      if (!context.ui.window) return;
+      const desired = !settings.desktopWindowMaterial || env.reducedTransparency ? "none" : settings.desktopMaterialMode;
+      if (!force && desktopMaterialApplied === desired) return;
+      try {
+        const caps = await context.ui.window.getCapabilities();
+        if (!caps.supportsMaterial) return;
+        if (desired !== "none") {
+          const res = await context.ui.window.setMaterial({
+            material: desired,
+            transparentBackground: true
+          });
+          desktopMaterialApplied = res.applied ? desired : "none";
+        } else {
+          await context.ui.window.setMaterial({ material: "none", transparentBackground: false });
+          desktopMaterialApplied = "none";
+        }
+      } catch {
+      }
+    };
+    void syncDesktopWindowMaterial(true);
+    const opacitySubscribers = /* @__PURE__ */ new Set();
+    const uiSubscribers = /* @__PURE__ */ new Set();
+    const notifyOpacity = () => {
+      for (const fn of opacitySubscribers) {
+        try {
+          fn(settings.glassOpacity);
+        } catch {
+        }
+      }
+      for (const fn of uiSubscribers) {
+        try {
+          fn();
+        } catch {
+        }
+      }
+    };
+    const applyAll = () => {
+      bgLayer.update(customBg);
+      rainWindow.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+      rainWindow.update(
+        settings.weatherMode,
+        settings.rainIntensity,
+        settings.windowFog,
+        env.reducedMotion
+      );
+      enhancer.update(settings, env);
+      scanCtrl.update(settings.opticalScan, env.reducedMotion);
+      notifyOpacity();
+      void syncDesktopWindowMaterial();
+    };
+    const applyBackground = (next) => {
+      customBg = next;
+      bgLayer.update(customBg);
+      rainWindow.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+      notifyOpacity();
+    };
+    let settingsLoadSeq = 0;
+    let internalSettingWrites = 0;
+    const patchSettings = async (patch) => {
+      const mapping = [
+        ["surfaceMode", "surface_mode"],
+        ["refractionStrength", "refraction_strength"],
+        ["weatherMode", "weather_mode"],
+        ["rainIntensity", "rain_intensity"],
+        ["glassClarity", "glass_clarity"],
+        ["glassOpacity", "glass_opacity"],
+        ["windowFog", "window_fog"],
+        ["opticalScan", "optical_scan"],
+        ["desktopWindowMaterial", "desktop_window_material"],
+        ["desktopMaterialMode", "desktop_material_mode"]
+      ];
+      settingsLoadSeq++;
+      settings = { ...settings, ...patch };
+      applyAll();
+      internalSettingWrites++;
+      try {
+        for (const [prop, key] of mapping) {
+          if (patch[prop] !== void 0) {
+            await context.settings.set(key, patch[prop]);
+          }
+        }
+      } finally {
+        internalSettingWrites = Math.max(0, internalSettingWrites - 1);
+      }
+    };
+    const unwatchEnv = watchEnvironment((nextEnv) => {
+      env = nextEnv;
+      applyAll();
+    });
+    const unwatchSettings = context.events.on("settings.changed", ({ key }) => {
+      if (internalSettingWrites > 0) return;
+      const seq = ++settingsLoadSeq;
+      const prevOpacity = settings.glassOpacity;
+      const prevClarity = settings.glassClarity;
+      void loadSettings(context).then(async (next) => {
+        if (seq !== settingsLoadSeq) return;
+        if (key === "glass_clarity" && next.glassClarity !== prevClarity) {
+          const presetVal = CLARITY_OPACITY_PRESETS[next.glassClarity];
+          next.glassOpacity = presetVal;
+          internalSettingWrites++;
+          try {
+            await context.settings.set("glass_opacity", presetVal);
+          } finally {
+            internalSettingWrites = Math.max(0, internalSettingWrites - 1);
+          }
+        } else if (key !== "glass_opacity") {
+          next.glassOpacity = prevOpacity;
+        }
+        if (seq !== settingsLoadSeq) return;
+        settings = next;
+        applyAll();
+      });
+    });
+    let isReasserting = false;
+    const reassertTransparency = (forceDesktopMaterial = false) => {
+      if (isReasserting) return;
+      const now = Date.now();
+      if (forceDesktopMaterial && now - lastReassertTs < 250) return;
+      if (forceDesktopMaterial) lastReassertTs = now;
+      isReasserting = true;
+      try {
+        bgLayer.reassert();
+        enhancer.reassert();
+        rainWindow.resume();
+        if (forceDesktopMaterial) {
+          const html = document.documentElement;
+          const shouldHaveNativeTransparent = Boolean(settings.desktopWindowMaterial && !env.reducedTransparency) && html.getAttribute("data-ee-lg-desktop-shell") !== "true";
+          const alreadyTransparent = html.getAttribute("data-edgeever-window-transparent") === "true";
+          if (shouldHaveNativeTransparent && !alreadyTransparent) {
+            void syncDesktopWindowMaterial(true);
+          }
+        }
+      } finally {
+        isReasserting = false;
+      }
+    };
+    const unwatchTheme = context.events.on("theme.changed", () => {
+      applyAll();
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => reassertTransparency(false));
+      }
+    });
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        reassertTransparency(true);
+      }
+    };
+    const onWindowFocus = () => reassertTransparency(true);
+    const onPageShow = () => reassertTransparency(true);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    if (typeof window !== "undefined") {
+      window.addEventListener("focus", onWindowFocus);
+      window.addEventListener("pageshow", onPageShow);
+    }
+    const darkObserver = typeof MutationObserver !== "undefined" ? new MutationObserver((records) => {
+      if (isReasserting) return;
+      const html = document.documentElement;
+      const classChanged = records.some((r) => r.attributeName === "class");
+      if (classChanged) {
+        applyAll();
+        return;
+      }
+      const curCanvas = html.style.getPropertyValue("--workspace-canvas").trim();
+      if (curCanvas !== "transparent") {
+        reassertTransparency(false);
+      }
+    }) : null;
+    darkObserver?.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "style"]
+    });
+    const disposeBgPanel = context.ui.panels.register({
+      id: BACKGROUND_PANEL_ID,
+      title: "\u5BFC\u5165\u80CC\u666F\u56FE\u7247",
+      purpose: "workflow",
+      presentation: "dialog",
+      mount(container) {
+        return mountBackgroundImportDialog(container, {
+          context,
+          getBackground: () => customBg,
+          onPreviewBackground: (next) => applyBackground(next),
+          onUpdateBackground: async (next) => {
+            applyBackground(next);
+            await saveCustomBackground(context, next);
+          }
+        });
+      }
+    });
+    const disposePanel = context.ui.panels.register({
+      id: INSPECTOR_PANEL_ID,
+      title: "\u6DB2\u6001\u73BB\u7483 \xB7 \u96E8\u96EA\u7A97\u5149\u5B66\u5DE5\u574A",
+      purpose: "preview",
+      presentation: "dialog",
+      mount(container) {
+        return mountOpticalInspector(container, {
+          context,
+          enhancer,
+          getSettings: () => settings,
+          getBackground: () => customBg,
+          onPatchSettings: patchSettings,
+          onPreviewOpacity: (opacity) => {
+            settings = { ...settings, glassOpacity: clamp(Math.round(opacity), 0, 85) };
+            enhancer.update(settings, env);
+            notifyOpacity();
+          },
+          onOpenBackgroundWindow: () => {
+            void context.ui.panels.open(BACKGROUND_PANEL_ID);
+          },
+          onTriggerScan: (el) => {
+            scanCtrl.update(true, env.reducedMotion);
+            scanCtrl.triggerOnElement(el);
+          },
+          subscribe: (fn) => {
+            uiSubscribers.add(fn);
+            return () => uiSubscribers.delete(fn);
+          }
+        });
+      }
+    });
+    const disposeBgCmd = context.commands.register({
+      id: "open-background-import",
+      title: "\u5BFC\u5165 / \u7BA1\u7406\u80CC\u666F\u56FE\u7247",
+      run: () => context.ui.panels.open(BACKGROUND_PANEL_ID)
+    });
+    const disposeInspectorCmd = context.commands.register({
+      id: "open-optical-inspector",
+      title: "\u6253\u5F00\u96E8\u96EA\u7A97\u5149\u5B66\u5DE5\u574A",
+      run: () => context.ui.panels.open(INSPECTOR_PANEL_ID)
+    });
+    const disposeToggleWeatherCmd = context.commands.register({
+      id: "cycle-weather-mode",
+      title: "\u5207\u6362\u5929\u6C14\u7279\u6548\uFF083D \u666F\u6DF1\u96EA\u666F / \u771F\u5B9E\u96E8\u7A97 / \u5E72\u71E5\u73BB\u7483\uFF09",
+      run: async () => {
+        const order = ["snow", "rain", "dry"];
+        const next = order[(order.indexOf(settings.weatherMode) + 1) % order.length];
+        await patchSettings({ weatherMode: next });
+        const labels = {
+          snow: "\u5DF2\u5207\u6362\u4E3A 3D \u666F\u6DF1\u96EA\u666F\u6A21\u5F0F",
+          rain: "\u5DF2\u5207\u6362\u4E3A\u771F\u5B9E\u96E8\u7A97\u6A21\u5F0F",
+          dry: "\u5DF2\u5207\u6362\u4E3A\u5E72\u71E5\u6E05\u900F\u73BB\u7483\u6A21\u5F0F"
+        };
+        context.ui.showNotice(labels[next]);
+      }
+    });
+    let disposeSidebarItem = null;
+    try {
+      const reg = context.ui.sidebar?.registerItem?.({
+        id: "liquid-glass-studio",
+        label: "\u6DB2\u6001\u73BB\u7483 \xB7 \u900F\u660E\u4E0E\u96E8\u96EA",
+        icon: "sparkles",
+        onClick: () => context.ui.panels.open(INSPECTOR_PANEL_ID)
+      });
+      if (typeof reg === "function") {
+        disposeSidebarItem = reg;
+      } else if (reg && typeof reg.dispose === "function") {
+        disposeSidebarItem = () => reg.dispose?.();
+      }
+    } catch {
+    }
+    const pluginBridge = {
+      openInspector: () => context.ui.panels.open(INSPECTOR_PANEL_ID),
+      openBackground: () => context.ui.panels.open(BACKGROUND_PANEL_ID),
+      getOpacity: () => settings.glassOpacity,
+      previewOpacity: (opacity) => {
+        settings = { ...settings, glassOpacity: clamp(Math.round(opacity), 0, 85) };
+        enhancer.update(settings, env);
+        notifyOpacity();
+      },
+      setOpacity: (opacity) => patchSettings({ glassOpacity: clamp(Math.round(opacity), 0, 85) }),
+      reassert: () => reassertTransparency(true),
+      onOpacityChange: (fn) => {
+        opacitySubscribers.add(fn);
+        return () => opacitySubscribers.delete(fn);
+      }
+    };
+    if (typeof window !== "undefined") {
+      window.__eeLgPluginBridge = pluginBridge;
+    }
+    const cleanup = () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (typeof window !== "undefined") {
+        window.removeEventListener("focus", onWindowFocus);
+        window.removeEventListener("pageshow", onPageShow);
+        const winRec = window;
+        if (winRec.__eeLgPluginBridge === pluginBridge) {
+          delete winRec.__eeLgPluginBridge;
+        }
+      }
+      opacitySubscribers.clear();
+      uiSubscribers.clear();
+      disposeSidebarItem?.();
+      darkObserver?.disconnect();
+      unwatchEnv();
+      unwatchSettings();
+      unwatchTheme();
+      disposeBgPanel();
+      disposePanel();
+      disposeBgCmd();
+      disposeInspectorCmd();
+      disposeToggleWeatherCmd();
+      scanCtrl.dispose();
+      enhancer.dispose();
+      rainWindow.dispose();
+      bgLayer.dispose();
+      if (desktopMaterialApplied && desktopMaterialApplied !== "none" && context.ui.window) {
+        void context.ui.window.setMaterial({ material: "none", transparentBackground: false }).catch(() => void 0);
+        desktopMaterialApplied = "none";
+      }
+      if (activeDispose === cleanup) activeDispose = null;
+    };
+    activeDispose = cleanup;
+    return cleanup;
+  },
+  deactivate() {
+    if (activeDispose) {
+      activeDispose();
+      activeDispose = null;
+    }
+  }
+};
+var index_default = plugin;
+export {
+  index_default as default
+};

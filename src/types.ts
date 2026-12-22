@@ -1,0 +1,143 @@
+export type SurfaceMode = "clear" | "frosted";
+export type RefractionStrength = "subtle" | "balanced" | "pronounced";
+export type WeatherMode = "rain" | "snow" | "dry";
+export type RainIntensity = "off" | "light" | "medium" | "heavy";
+export type GlassClarity = "ultra-clear" | "crystal" | "balanced";
+export type WindowFog = "low" | "medium" | "high";
+export type BackgroundFit = "cover" | "contain";
+export type DesktopMaterialMode = "mica" | "glass" | "none";
+
+export interface CustomBackgroundConfig {
+  src: string | null;
+  fit: BackgroundFit;
+  dim: number;
+  fileName: string | null;
+}
+
+export const CLARITY_OPACITY_PRESETS: Record<GlassClarity, number> = {
+  "ultra-clear": 0,
+  crystal: 24,
+  balanced: 48,
+};
+
+/**
+ * Safely parses `glass_opacity` from either a number or numeric string (e.g. "0"),
+ * preserving 0% strict transparency instead of falling back to a frosted preset.
+ */
+export function parseGlassOpacity(raw: unknown, fallback: number): number {
+  const num =
+    typeof raw === "number"
+      ? raw
+      : typeof raw === "string" && raw.trim() !== ""
+        ? Number(raw.trim())
+        : Number.NaN;
+  if (!Number.isFinite(num)) return Math.max(0, Math.min(85, Math.round(fallback)));
+  return Math.max(0, Math.min(85, Math.round(num)));
+}
+
+export interface LiquidGlassSettings {
+  surfaceMode: SurfaceMode;
+  refractionStrength: RefractionStrength;
+  weatherMode: WeatherMode;
+  rainIntensity: RainIntensity;
+  glassClarity: GlassClarity;
+  glassOpacity: number;
+  windowFog: WindowFog;
+  opticalScan: boolean;
+  desktopWindowMaterial: boolean;
+  desktopMaterialMode: DesktopMaterialMode;
+}
+
+export const DEFAULT_SETTINGS: LiquidGlassSettings = {
+  surfaceMode: "clear",
+  refractionStrength: "balanced",
+  weatherMode: "snow",
+  rainIntensity: "medium",
+  glassClarity: "crystal",
+  glassOpacity: 24,
+  windowFog: "medium",
+  opticalScan: false,
+  desktopWindowMaterial: true,
+  desktopMaterialMode: "mica",
+};
+
+export interface PluginThemeState {
+  appearance: "light" | "dark";
+  activeThemeId: string | null;
+  applied: boolean;
+  tokens: Record<string, string>;
+}
+
+export interface PluginWindowCapabilities {
+  platform: "darwin" | "win32" | "linux" | "web";
+  supportsMaterial: boolean;
+  materials: Array<"none" | "glass" | "mica" | "sidebar" | "hud">;
+}
+
+export interface PluginPanelMountContext {
+  close(): void;
+}
+
+export interface PluginContext {
+  pluginId: string;
+  commands: {
+    register(command: {
+      id: string;
+      title: string;
+      listed?: boolean;
+      menu?: boolean;
+      run: () => void | Promise<void>;
+    }): () => void;
+  };
+  settings: {
+    get(key: string): Promise<string | number | boolean | null>;
+    set(key: string, value: string | number | boolean): Promise<void>;
+    remove(key: string): Promise<void>;
+  };
+  storage?: {
+    get<T = unknown>(key: string): Promise<T | null>;
+    set<T = unknown>(key: string, value: T): Promise<void>;
+    remove(key: string): Promise<void>;
+  };
+  events: {
+    on(event: "settings.changed", handler: (payload: { key: string }) => void): () => void;
+    on(event: "theme.changed", handler: (payload: PluginThemeState) => void): () => void;
+  };
+  ui: {
+    showNotice(message: string): void;
+    theme: {
+      get(): PluginThemeState;
+    };
+    window?: {
+      getCapabilities(): Promise<PluginWindowCapabilities>;
+      setMaterial(options: {
+        material: "none" | "glass" | "mica" | "sidebar" | "hud";
+        transparentBackground?: boolean;
+      } | null): Promise<{ applied: boolean; material: string; transparentBackground: boolean }>;
+    };
+    panels: {
+      register(panel: {
+        id: string;
+        title: string;
+        purpose: "workflow" | "dashboard" | "preview" | "onboarding";
+        presentation?: "dialog" | "fullscreen" | "workspace";
+        mount(container: HTMLElement, ctx: PluginPanelMountContext): void | (() => void) | Promise<void | (() => void)>;
+      }): () => void;
+      open(panelId: string): void | Promise<void>;
+    };
+    sidebar?: {
+      registerItem?: (item: {
+        id: string;
+        label: string;
+        icon?: string;
+        badge?: string | number;
+        onClick: () => void | Promise<void>;
+      }) => { update?: (patch: { active?: boolean; badge?: string | number }) => void; dispose?: () => void } | (() => void);
+    };
+  };
+}
+
+export interface EdgeEverPlugin {
+  activate(context: PluginContext): void | (() => void) | Promise<void | (() => void)>;
+  deactivate?(): void | Promise<void>;
+}

@@ -1,0 +1,1148 @@
+/* ==========================================================================
+ * EdgeEver Liquid Glass v3.0 — Pure Colorless Optical Glass & Real Rain Window
+ * Strictly achromatic, authentic transparent glass material (zero rainbow / zero neon).
+ * ========================================================================== */
+
+html[data-ee-lg-active="true"] {
+  /* StyleKit Neutral Glass Anchors */
+  --color-paper: #ECEFF2;
+  --color-ink: #161A1E;
+  --color-glass-scene: #25414A;
+  --color-glass-mist: #E6EAEE;
+  --color-glass-glint: #FFFFFF;
+  --color-focus: #557B79;
+
+  --ee-lg-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  --ee-lg-radius-pill: 999px;
+  --ee-lg-radius-pane: 24px;
+  --ee-lg-radius-card: 18px;
+  --ee-lg-radius-menu: 24px;
+
+  /* True Clear Glass Panels (Light: crisp transparent glass, lower opacity & lighter blur) */
+  --ee-lg-pane-sidebar-bg: rgba(255, 255, 255, 0.19);
+  --ee-lg-pane-list-bg: rgba(255, 255, 255, 0.24);
+  --ee-lg-pane-editor-bg: rgba(252, 253, 254, 0.50);
+  --ee-lg-pane-blur: 7px;
+  --ee-lg-pane-sat: 1.06;
+
+  --surface-clear-glass: rgba(255, 255, 255, 0.20);
+  --surface-clear-glass-on-light: rgba(255, 255, 255, 0.32);
+  --surface-tinted-glass: rgba(248, 250, 252, 0.78);
+  --surface-solid-content: rgba(250, 251, 252, 0.94);
+
+  /* Crisp Optical Glass Cut-Edge Specular Highlights (pure white / neutral shadow only) */
+  --ee-lg-pane-border: rgba(255, 255, 255, 0.62);
+  --ee-lg-pane-shadow:
+    0 18px 42px rgba(12, 18, 24, 0.14),
+    0 2px 6px rgba(12, 18, 24, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 1px 0 0 rgba(255, 255, 255, 0.48),
+    inset 0 -1px 0 rgba(22, 28, 34, 0.08);
+
+  --ee-lg-shadow-floating:
+    0 10px 26px rgba(12, 18, 24, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.42),
+    inset 0 -1px 0 rgba(20, 26, 32, 0.10);
+
+  --ee-lg-shadow-transient:
+    0 22px 52px rgba(10, 14, 18, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.90),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.36);
+
+  --ee-lg-shadow-card-active:
+    0 8px 20px rgba(12, 18, 24, 0.10),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    inset 0 0 0 1px rgba(22, 28, 34, 0.10);
+
+  /* StyleKit Tactile Spring Curves */
+  --ee-lg-press-duration: 110ms;
+  --ee-lg-spring-duration: 420ms;
+  --ee-lg-spring-ease: cubic-bezier(0.22, 1.32, 0.36, 1);
+
+  /* EdgeEver Host Workspace Variables (Strictly Achromatic Light Glass) */
+  --workspace-canvas: transparent;
+  --workspace-sidebar: var(--ee-lg-pane-sidebar-bg);
+  --workspace-memo-list: var(--ee-lg-pane-list-bg);
+  --workspace-editor: var(--ee-lg-pane-editor-bg);
+  --workspace-divider: rgba(255, 255, 255, 0.44);
+  --workspace-memo-divider: rgba(20, 26, 32, 0.08);
+  --workspace-selection: rgba(255, 255, 255, 0.62);
+  --workspace-sidebar-selection: rgba(255, 255, 255, 0.54);
+  --workspace-hover: rgba(255, 255, 255, 0.38);
+
+  --foreground: 210 14% 11%;
+  --card: 210 20% 98%;
+  --card-foreground: 210 14% 11%;
+  --popover: 210 20% 97%;
+  --popover-foreground: 210 14% 11%;
+  --ring: 177 18% 41%;
+
+  /* Neutral Graphite Accent (no flashy rainbow or neon buttons) */
+  --brand-green: #2B333A;
+  --brand-green-hover: #181E24;
+  --brand-green-muted: rgba(32, 40, 48, 0.10);
+  --brand-green-soft: rgba(255, 255, 255, 0.45);
+  --brand-green-border: rgba(32, 40, 48, 0.20);
+  --brand-green-text: #1F262C;
+  --brand-green-rgb: 43 51 58;
+  --brand-green-hover-rgb: 24 30 36;
+
+  --edgeever-theme-create-memo-button-start: #2A3138;
+  --edgeever-theme-create-memo-button-end: #171C21;
+  --edgeever-theme-create-memo-button-foreground: #FFFFFF;
+
+  --tooltip-bg: rgba(248, 250, 252, 0.90);
+  --tooltip-fg: #161A1E;
+  --tooltip-border: rgba(255, 255, 255, 0.72);
+  --tooltip-shadow: var(--ee-lg-shadow-floating);
+
+  font-family: var(--ee-lg-font-sans);
+}
+
+/* Clarity Presets (Light) */
+html[data-ee-lg-active="true"][data-ee-lg-clarity="ultra-clear"] {
+  --ee-lg-pane-sidebar-bg: rgba(255, 255, 255, 0.11);
+  --ee-lg-pane-list-bg: rgba(255, 255, 255, 0.15);
+  --ee-lg-pane-editor-bg: rgba(255, 255, 255, 0.36);
+  --ee-lg-pane-blur: 3.5px;
+  --ee-lg-pane-sat: 1.03;
+}
+
+html[data-ee-lg-active="true"][data-ee-lg-clarity="balanced"] {
+  --ee-lg-pane-sidebar-bg: rgba(255, 255, 255, 0.36);
+  --ee-lg-pane-list-bg: rgba(255, 255, 255, 0.44);
+  --ee-lg-pane-editor-bg: rgba(252, 253, 254, 0.72);
+  --ee-lg-pane-blur: 14px;
+  --ee-lg-pane-sat: 1.08;
+}
+
+/* Dark Mode: Smoked Obsidian Rain Window (purely neutral charcoal & crisp silver speculars) */
+html.dark[data-ee-lg-active="true"] {
+  --color-paper: #0D1115;
+  --color-ink: #F4F7FA;
+  --color-glass-scene: #182026;
+  --color-glass-mist: #1C2228;
+  --color-focus: #AEBEC4;
+
+  --ee-lg-pane-sidebar-bg: rgba(12, 16, 20, 0.26);
+  --ee-lg-pane-list-bg: rgba(14, 18, 22, 0.30);
+  --ee-lg-pane-editor-bg: rgba(12, 16, 20, 0.46);
+  --ee-lg-pane-blur: 7px;
+  --ee-lg-pane-sat: 1.05;
+
+  --surface-clear-glass: rgba(255, 255, 255, 0.09);
+  --surface-clear-glass-on-light: rgba(22, 27, 32, 0.42);
+  --surface-tinted-glass: rgba(18, 22, 27, 0.78);
+  --surface-solid-content: rgba(18, 22, 27, 0.94);
+
+  --ee-lg-pane-border: rgba(255, 255, 255, 0.16);
+  --ee-lg-pane-shadow:
+    0 24px 56px rgba(0, 0, 0, 0.58),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 1px 0 0 rgba(255, 255, 255, 0.12),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.36);
+
+  --ee-lg-shadow-floating:
+    0 12px 32px rgba(0, 0, 0, 0.50),
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.32);
+
+  --ee-lg-shadow-transient:
+    0 26px 60px rgba(0, 0, 0, 0.66),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+
+  --ee-lg-shadow-card-active:
+    0 10px 26px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+
+  --workspace-canvas: transparent;
+  --workspace-sidebar: var(--ee-lg-pane-sidebar-bg);
+  --workspace-memo-list: var(--ee-lg-pane-list-bg);
+  --workspace-editor: var(--ee-lg-pane-editor-bg);
+  --workspace-divider: rgba(255, 255, 255, 0.11);
+  --workspace-memo-divider: rgba(255, 255, 255, 0.07);
+  --workspace-selection: rgba(255, 255, 255, 0.13);
+  --workspace-sidebar-selection: rgba(255, 255, 255, 0.14);
+  --workspace-hover: rgba(255, 255, 255, 0.08);
+
+  --foreground: 210 20% 95%;
+  --card: 212 16% 11%;
+  --card-foreground: 210 20% 95%;
+  --popover: 212 16% 12%;
+  --popover-foreground: 210 20% 95%;
+  --ring: 205 16% 74%;
+
+  --brand-green: #DCE3E8;
+  --brand-green-hover: #FFFFFF;
+  --brand-green-muted: rgba(255, 255, 255, 0.12);
+  --brand-green-soft: rgba(255, 255, 255, 0.08);
+  --brand-green-border: rgba(255, 255, 255, 0.22);
+  --brand-green-text: #EDF1F4;
+  --brand-green-rgb: 220 227 232;
+  --brand-green-hover-rgb: 255 255 255;
+
+  --edgeever-theme-create-memo-button-start: #F2F5F8;
+  --edgeever-theme-create-memo-button-end: #CFD6DC;
+  --edgeever-theme-create-memo-button-foreground: #12161A;
+
+  --tooltip-bg: rgba(18, 22, 27, 0.90);
+  --tooltip-fg: #F2F5F8;
+  --tooltip-border: rgba(255, 255, 255, 0.18);
+}
+
+html.dark[data-ee-lg-active="true"][data-ee-lg-clarity="ultra-clear"] {
+  --ee-lg-pane-sidebar-bg: rgba(10, 14, 18, 0.15);
+  --ee-lg-pane-list-bg: rgba(12, 16, 20, 0.19);
+  --ee-lg-pane-editor-bg: rgba(10, 14, 18, 0.34);
+  --ee-lg-pane-blur: 3.5px;
+  --ee-lg-pane-sat: 1.03;
+}
+
+html.dark[data-ee-lg-active="true"][data-ee-lg-clarity="balanced"] {
+  --ee-lg-pane-sidebar-bg: rgba(12, 16, 20, 0.44);
+  --ee-lg-pane-list-bg: rgba(14, 18, 22, 0.50);
+  --ee-lg-pane-editor-bg: rgba(12, 16, 20, 0.68);
+  --ee-lg-pane-blur: 14px;
+  --ee-lg-pane-sat: 1.06;
+}
+
+/* ==========================================================================
+ * Clean Neutral Base Canvas (No Fake Procedural Backdrop)
+ * Reveals custom imported background image when present (z-index: 0)
+ * ========================================================================== */
+
+html[data-ee-lg-active="true"],
+html[data-ee-lg-active="true"] body {
+  background: #F2F4F7;
+}
+
+html.dark[data-ee-lg-active="true"],
+html.dark[data-ee-lg-active="true"] body {
+  background: #121519;
+}
+
+html[data-ee-lg-active="true"][data-ee-lg-has-bg="true"],
+html[data-ee-lg-active="true"][data-ee-lg-has-bg="true"] body,
+html.dark[data-ee-lg-active="true"][data-ee-lg-has-bg="true"],
+html.dark[data-ee-lg-active="true"][data-ee-lg-has-bg="true"] body,
+html[data-ee-lg-active="true"][data-edgeever-window-transparent="true"],
+html[data-ee-lg-active="true"][data-edgeever-window-transparent="true"] body,
+html.dark[data-ee-lg-active="true"][data-edgeever-window-transparent="true"],
+html.dark[data-ee-lg-active="true"][data-edgeever-window-transparent="true"] body {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+html[data-ee-lg-active="true"] #root {
+  position: relative;
+  z-index: 1;
+  background: transparent !important;
+}
+
+html[data-ee-lg-active="true"] .edgeever-workspace-shell {
+  background: transparent !important;
+  color: var(--color-ink);
+}
+
+/* Keep non-workspace routes (/plugins, /settings) transparent so opening Plugin Settings
+ * never flashes back to an opaque white/slate backdrop covering the glass & weather layer. */
+html[data-ee-lg-active="true"] #root > div[class*="bg-"],
+html[data-ee-lg-active="true"] #root > div[class*="min-h-"],
+html[data-ee-lg-active="true"] #root > main,
+html[data-ee-lg-active="true"] #root > div > main[class*="bg-"] {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [class*="bg-white"],
+html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [class*="bg-slate-50"],
+html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [class*="bg-slate-100"],
+html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [class*="bg-background"] {
+  background-color: transparent !important;
+}
+
+/* Keep interactive inputs, buttons, tooltips, and dialogs readable even at 0% panel opacity */
+html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [role="dialog"],
+html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [role="menu"],
+html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [role="tooltip"],
+html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [role="listbox"] {
+  background-color: var(--surface-tinted-glass) !important;
+}
+
+html[data-ee-lg-active="true"]:not([data-ee-lg-opacity="0"]) #root main > div[class*="rounded"][class*="border"],
+html[data-ee-lg-active="true"]:not([data-ee-lg-opacity="0"]) #root > div > div[class*="max-w-"] > div[class*="rounded"][class*="border"] {
+  background-color: var(--ee-lg-pane-editor-bg) !important;
+  backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));
+  -webkit-backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));
+}
+
+/* ==========================================================================
+ * Floating Three-Pane Pure Optical Glass Architecture
+ * ========================================================================== */
+
+@media (min-width: 1024px) {
+  html[data-ee-lg-active="true"] .edgeever-workspace-grid--editor,
+  html[data-ee-lg-active="true"] .edgeever-workspace-grid--single-right,
+  html[data-ee-lg-active="true"] .edgeever-workspace-grid--memo-and-editor {
+    padding: 14px;
+    gap: 14px;
+    box-sizing: border-box;
+  }
+
+  html[data-ee-lg-active="true"] .edgeever-workspace-sidebar,
+  html[data-ee-lg-active="true"] .edgeever-workspace-memo-list,
+  html[data-ee-lg-active="true"] .edgeever-workspace-editor {
+    border-radius: var(--ee-lg-radius-pane);
+    border: 1px solid var(--ee-lg-pane-border) !important;
+    box-shadow: var(--ee-lg-pane-shadow);
+    overflow: hidden;
+  }
+}
+
+/* Subtle diagonal glass sheen reflection across panes (achromatic pure white only) */
+html[data-ee-lg-active="true"] .edgeever-workspace-sidebar {
+  background:
+    linear-gradient(155deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0) 42%),
+    var(--ee-lg-pane-sidebar-bg) !important;
+  backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));
+  -webkit-backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));
+}
+
+html.dark[data-ee-lg-active="true"] .edgeever-workspace-sidebar {
+  background:
+    linear-gradient(155deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 40%),
+    var(--ee-lg-pane-sidebar-bg) !important;
+}
+
+html[data-ee-lg-active="true"] .edgeever-workspace-sidebar-footer {
+  background: transparent !important;
+  border-top: 1px solid var(--workspace-divider);
+}
+
+html[data-ee-lg-active="true"] .edgeever-workspace-memo-list {
+  background:
+    linear-gradient(155deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 38%),
+    var(--ee-lg-pane-list-bg) !important;
+  backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));
+  -webkit-backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));
+}
+
+html.dark[data-ee-lg-active="true"] .edgeever-workspace-memo-list {
+  background:
+    linear-gradient(155deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0) 38%),
+    var(--ee-lg-pane-list-bg) !important;
+}
+
+html[data-ee-lg-active="true"] .edgeever-workspace-editor {
+  background: var(--ee-lg-pane-editor-bg) !important;
+  backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));
+  -webkit-backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));
+}
+
+/* At 0% opacity, panels become strictly crystal-clear transparent glass with zero frosted haze */
+html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-sidebar,
+html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-memo-list,
+html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-editor {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Keep editor & mind-map canvas translucent so the real rain glass subtly shines through */
+html[data-ee-lg-active="true"] {
+  --edgeever-diagram-canvas: transparent;
+}
+
+html[data-ee-lg-active="true"] .edgeever-workspace-editor > div,
+html[data-ee-lg-active="true"] .edgeever-workspace-editor .edgeever-diagram-scroller,
+html[data-ee-lg-active="true"] .edgeever-workspace-editor .edgeever-diagram-canvas,
+html[data-ee-lg-active="true"] .edgeever-workspace-editor .x6-graph-scroller-content,
+html[data-ee-lg-active="true"] .edgeever-workspace-editor .edgeever-editor {
+  background-color: transparent !important;
+}
+
+html[data-ee-lg-active="true"] .edgeever-workspace-editor .ProseMirror {
+  color: var(--color-ink);
+}
+
+/* Deepened high-contrast typography tokens inside transparent sidebar & memo list
+ * so note titles, excerpts, timestamps, and tags stay crisp and never wash out to gray. */
+html[data-ee-lg-active="true"] .edgeever-workspace-sidebar,
+html[data-ee-lg-active="true"] .edgeever-workspace-memo-list {
+  --slate-950-rgb: 10 14 18;
+  --slate-900-rgb: 14 19 24;
+  --slate-800-rgb: 22 28 34;
+  --slate-700-rgb: 30 37 44;
+  --slate-600-rgb: 40 48 56;
+  --slate-500-rgb: 52 61 70;
+  --slate-400-rgb: 72 82 92;
+  --muted-foreground: 208 16% 24%;
+}
+
+html.dark[data-ee-lg-active="true"] .edgeever-workspace-sidebar,
+html.dark[data-ee-lg-active="true"] .edgeever-workspace-memo-list {
+  --slate-950-rgb: 252 254 255;
+  --slate-900-rgb: 246 249 252;
+  --slate-800-rgb: 236 241 246;
+  --slate-700-rgb: 224 231 238;
+  --slate-600-rgb: 210 219 228;
+  --slate-500-rgb: 194 205 216;
+  --slate-400-rgb: 176 188 200;
+  --muted-foreground: 210 18% 80%;
+}
+
+/* Clean Transparent Glass Note Cards */
+html[data-ee-lg-active="true"] .edgeever-workspace-memo-list article {
+  border-radius: var(--ee-lg-radius-card);
+  margin: 4px 8px;
+  border: 1px solid transparent;
+  transition: background-color 180ms ease, box-shadow 200ms ease, border-color 180ms ease;
+}
+
+html[data-ee-lg-active="true"] .edgeever-workspace-memo-list article h2,
+html[data-ee-lg-active="true"] .edgeever-workspace-memo-list article h3,
+html[data-ee-lg-active="true"] .edgeever-workspace-memo-list article [class*="font-semibold"],
+html[data-ee-lg-active="true"] .edgeever-workspace-memo-list article [class*="font-medium"] {
+  color: rgb(var(--slate-950-rgb));
+}
+
+html[data-ee-lg-active="true"] .edgeever-workspace-memo-list article p {
+  color: rgb(var(--slate-700-rgb));
+}
+
+html[data-ee-lg-active="true"] .edgeever-workspace-memo-list article:hover {
+  background: rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.48);
+}
+
+html.dark[data-ee-lg-active="true"] .edgeever-workspace-memo-list article:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+html[data-ee-lg-active="true"] .edgeever-workspace-memo-list .edgeever-workspace-selection,
+html[data-ee-lg-active="true"] .edgeever-workspace-memo-list .edgeever-workspace-selection-desktop {
+  background: var(--ee-lg-card-active-bg, rgba(255, 255, 255, 0.42)) !important;
+  border-color: rgba(255, 255, 255, 0.78) !important;
+  box-shadow: var(--ee-lg-shadow-card-active);
+}
+
+html.dark[data-ee-lg-active="true"] .edgeever-workspace-memo-list .edgeever-workspace-selection,
+html.dark[data-ee-lg-active="true"] .edgeever-workspace-memo-list .edgeever-workspace-selection-desktop {
+  background: var(--ee-lg-card-active-bg, rgba(255, 255, 255, 0.10)) !important;
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  box-shadow: var(--ee-lg-shadow-card-active);
+}
+
+html[data-ee-lg-active="true"] .edgeever-workspace-sidebar .edgeever-workspace-selection {
+  border-radius: 12px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.68), 0 4px 12px rgba(10, 14, 18, 0.08);
+}
+
+html.dark[data-ee-lg-active="true"] .edgeever-workspace-sidebar .edgeever-workspace-selection {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 12px rgba(0, 0, 0, 0.34);
+}
+
+/* ==========================================================================
+ * Level 1: Clear Liquid Glass Controls (Real SVG Displacement + 1px Specular Edge)
+ * ========================================================================== */
+
+html[data-ee-lg-active="true"] [data-ee-lg-pos-rel="true"] {
+  position: relative;
+}
+
+html[data-ee-lg-active="true"] [data-ee-lg-role="clear-bar"],
+html[data-ee-lg-active="true"] [data-ee-lg-role="clear-button"] {
+  border-radius: var(--ee-lg-radius-pill) !important;
+  background-color: var(--surface-clear-glass-on-light);
+  border: 1px solid rgba(255, 255, 255, 0.56);
+  box-shadow: var(--ee-lg-shadow-floating);
+  backdrop-filter: var(--ee-lg-filter, blur(10px) saturate(1.12));
+  -webkit-backdrop-filter: blur(10px) saturate(1.12);
+  transition:
+    transform var(--ee-lg-spring-duration) var(--ee-lg-spring-ease),
+    box-shadow 220ms ease,
+    background-color 220ms ease,
+    border-color 220ms ease;
+}
+
+/* Pure white directional 1px glass bevel glint tracking pointer */
+html[data-ee-lg-active="true"] [data-ee-lg-role="clear-bar"]::before,
+html[data-ee-lg-active="true"] [data-ee-lg-role="clear-button"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    var(--ee-lg-glint-angle, 155deg),
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(255, 255, 255, 0.22) 34%,
+    rgba(255, 255, 255, 0.03) 68%,
+    rgba(255, 255, 255, 0.42) 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.94;
+}
+
+html.dark[data-ee-lg-active="true"] [data-ee-lg-role="clear-bar"],
+html.dark[data-ee-lg-active="true"] [data-ee-lg-role="clear-button"] {
+  background-color: var(--surface-clear-glass);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #FFFFFF;
+}
+
+html[data-ee-lg-active="true"] .edgeever-create-memo-split {
+  min-height: 44px;
+  padding-inline: 4px;
+}
+
+html[data-ee-lg-active="true"] #edgeever-notebook-sidebar nav[aria-label][data-ee-lg-role="clear-bar"] {
+  padding: 4px 6px;
+  margin-inline: 8px;
+  margin-top: 6px;
+}
+
+html[data-ee-lg-active="true"] #edgeever-notebook-sidebar nav[aria-label] > [data-ee-lg-role="clear-button"] {
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  min-width: 34px;
+  min-height: 34px;
+}
+
+html[data-ee-lg-active="true"] #edgeever-notebook-sidebar nav[aria-label] > [data-ee-lg-role="clear-button"]::before {
+  display: none;
+}
+
+html[data-ee-lg-active="true"] #edgeever-notebook-sidebar nav[aria-label] > [data-ee-lg-role="clear-button"]:hover {
+  background-color: rgba(255, 255, 255, 0.56);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+}
+
+html.dark[data-ee-lg-active="true"] #edgeever-notebook-sidebar nav[aria-label] > [data-ee-lg-role="clear-button"]:hover {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+html[data-ee-lg-active="true"] [data-ee-lg-tactile="true"][data-ee-lg-pressed="true"] {
+  transition-duration: var(--ee-lg-press-duration);
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  transform: translate3d(var(--ee-lg-drag-tx, 0px), 0, 0)
+    scaleX(var(--ee-lg-drag-sx, 0.96))
+    scaleY(var(--ee-lg-drag-sy, 0.96));
+}
+
+/* ==========================================================================
+ * Level 2: Neutral Tinted Glass (Search Capsule, Transient Menus & Dialogs)
+ * ========================================================================== */
+
+html[data-ee-lg-active="true"] [data-ee-lg-role="search"] {
+  min-height: 44px;
+  border-radius: var(--ee-lg-radius-pill) !important;
+  background-color: rgba(255, 255, 255, 0.50) !important;
+  border: 1px solid rgba(255, 255, 255, 0.70);
+  box-shadow:
+    0 6px 18px rgba(12, 18, 24, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  backdrop-filter: var(--ee-lg-filter, blur(12px) saturate(1.10));
+  -webkit-backdrop-filter: blur(12px) saturate(1.10);
+  padding-inline: 14px;
+  transition: box-shadow 180ms ease, border-color 180ms ease, background-color 180ms ease;
+}
+
+html[data-ee-lg-active="true"] [data-ee-lg-role="search"] input {
+  color: var(--color-ink);
+  background: transparent !important;
+}
+
+html[data-ee-lg-active="true"] [data-ee-lg-role="search"] input::placeholder {
+  color: rgba(22, 26, 30, 0.54);
+}
+
+html.dark[data-ee-lg-active="true"] [data-ee-lg-role="search"] {
+  background-color: rgba(255, 255, 255, 0.07) !important;
+  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow:
+    0 8px 22px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+html.dark[data-ee-lg-active="true"] [data-ee-lg-role="search"] input::placeholder {
+  color: rgba(242, 245, 248, 0.56);
+}
+
+html[data-ee-lg-active="true"] [data-ee-lg-role="search"]:focus-within {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  border-color: var(--color-focus);
+}
+
+html[data-ee-lg-active="true"] [data-ee-lg-role="tinted-menu"] {
+  border-radius: 22px !important;
+  background-color: var(--surface-tinted-glass) !important;
+  border: 1px solid rgba(255, 255, 255, 0.68) !important;
+  box-shadow: var(--ee-lg-shadow-transient) !important;
+  backdrop-filter: var(--ee-lg-filter, blur(18px) saturate(1.12));
+  -webkit-backdrop-filter: blur(18px) saturate(1.12);
+  color: var(--color-ink);
+  padding: 6px;
+}
+
+html.dark[data-ee-lg-active="true"] [data-ee-lg-role="tinted-menu"] {
+  border-color: rgba(255, 255, 255, 0.18) !important;
+  color: #F2F5F8;
+}
+
+html[data-ee-lg-active="true"] [data-ee-lg-role="tinted-menu"] [role="menuitem"],
+html[data-ee-lg-active="true"] [data-ee-lg-role="tinted-menu"] [role="option"] {
+  min-height: 36px;
+  border-radius: 12px;
+  padding-inline: 10px;
+}
+
+html[data-ee-lg-active="true"] [data-ee-lg-role="tinted-dialog"] {
+  border-radius: var(--ee-lg-radius-menu) !important;
+  background-color: rgba(248, 250, 252, 0.84) !important;
+  border: 1px solid rgba(255, 255, 255, 0.74) !important;
+  box-shadow: var(--ee-lg-shadow-transient) !important;
+  backdrop-filter: var(--ee-lg-filter, blur(20px) saturate(1.10));
+  -webkit-backdrop-filter: blur(20px) saturate(1.10);
+}
+
+html.dark[data-ee-lg-active="true"] [data-ee-lg-role="tinted-dialog"] {
+  background-color: rgba(16, 20, 25, 0.84) !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+}
+
+html[data-ee-lg-active="true"] [data-ee-lg-role="clear-bar"]:focus-visible,
+html[data-ee-lg-active="true"] [data-ee-lg-role="clear-button"]:focus-visible,
+html[data-ee-lg-active="true"] .ee-lg-inspector button:focus-visible,
+html[data-ee-lg-active="true"] .ee-lg-inspector input:focus-visible {
+  outline: 2px solid var(--color-focus) !important;
+  outline-offset: 2px !important;
+}
+
+/* ==========================================================================
+ * Explicit Frosted Mode & Accessibility Fallbacks
+ * ========================================================================== */
+
+html[data-ee-lg-active="true"][data-ee-lg-engine="frost"] [data-ee-lg-role="clear-bar"],
+html[data-ee-lg-active="true"][data-ee-lg-engine="frost"] [data-ee-lg-role="clear-button"],
+html[data-ee-lg-active="true"] [data-ee-lg-override-mode="frosted"] {
+  backdrop-filter: blur(18px) saturate(1.06) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.06) !important;
+}
+
+html[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] [data-ee-lg-role],
+html[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] .edgeever-workspace-sidebar,
+html[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] .edgeever-workspace-memo-list,
+html[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] .edgeever-workspace-editor {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: var(--surface-solid-content) !important;
+  border-color: rgba(22, 26, 30, 0.2) !important;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[data-ee-lg-active="true"] [data-ee-lg-role],
+  html[data-ee-lg-active="true"] .edgeever-workspace-sidebar,
+  html[data-ee-lg-active="true"] .edgeever-workspace-memo-list,
+  html[data-ee-lg-active="true"] .edgeever-workspace-editor {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: var(--surface-solid-content) !important;
+    border-color: rgba(22, 26, 30, 0.2) !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-ee-lg-active="true"] [data-ee-lg-role],
+  html[data-ee-lg-active="true"] [data-ee-lg-tactile="true"],
+  html[data-ee-lg-active="true"] .ee-lg-demo-bar__thumb {
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+html[data-ee-lg-active="true"][data-ee-lg-reduced-motion="true"] [data-ee-lg-tactile="true"] {
+  transition: none !important;
+  transform: none !important;
+}
+
+@media (forced-colors: active) {
+  html[data-ee-lg-active="true"] [data-ee-lg-role],
+  html[data-ee-lg-active="true"] .edgeever-workspace-sidebar,
+  html[data-ee-lg-active="true"] .edgeever-workspace-memo-list,
+  html[data-ee-lg-active="true"] .edgeever-workspace-editor {
+    backdrop-filter: none !important;
+    background: Canvas !important;
+    color: CanvasText !important;
+    border: 1px solid ButtonText !important;
+    box-shadow: none !important;
+  }
+}
+
+/* ==========================================================================
+ * Pure Glass & Rain Window Optical Inspector
+ * ========================================================================== */
+
+.ee-lg-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--color-ink, #161A1E);
+  font-family: var(--ee-lg-font-sans);
+}
+
+.ee-lg-inspector__header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.ee-lg-inspector__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.ee-lg-inspector__subtitle {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  opacity: 0.76;
+}
+
+.ee-lg-inspector__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ee-lg-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  background: rgba(22, 26, 30, 0.08);
+  color: var(--color-ink, #161A1E);
+}
+
+html.dark .ee-lg-badge {
+  background: rgba(255, 255, 255, 0.12);
+  color: #F2F5F8;
+}
+
+.ee-lg-inspector__toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ee-lg-control-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ee-lg-control-label {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.72;
+  min-width: 54px;
+}
+
+.ee-lg-seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(22, 26, 30, 0.07);
+  gap: 2px;
+}
+
+html.dark .ee-lg-seg {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.ee-lg-seg__btn {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
+}
+
+.ee-lg-seg__btn[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.94);
+  color: #12161A;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+}
+
+.ee-lg-slider-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 240px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(22, 26, 30, 0.07);
+}
+
+html.dark .ee-lg-slider-wrap {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.ee-lg-slider-hint {
+  font-size: 11.5px;
+  opacity: 0.68;
+  white-space: nowrap;
+}
+
+.ee-lg-slider {
+  flex: 1 1 auto;
+  height: 4px;
+  accent-color: var(--color-focus, #557B79);
+  cursor: pointer;
+}
+
+.ee-lg-slider-value {
+  min-width: 38px;
+  text-align: right;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ee-lg-bg-status {
+  font-size: 12px;
+  opacity: 0.72;
+  margin-right: 6px;
+}
+
+/* ==========================================================================
+ * Custom Background Import Window ("导入背景图片")
+ * ========================================================================== */
+
+.ee-lg-bg-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--color-ink, #161A1E);
+  font-family: var(--ee-lg-font-sans);
+}
+
+.ee-lg-dropzone {
+  position: relative;
+  min-height: 176px;
+  border-radius: 20px;
+  border: 1.5px dashed rgba(22, 26, 30, 0.24);
+  background: rgba(22, 26, 30, 0.04);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  text-align: center;
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+html.dark .ee-lg-dropzone {
+  border-color: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.ee-lg-dropzone:hover,
+.ee-lg-dropzone.is-dragover {
+  border-color: var(--color-focus, #557B79);
+  background: rgba(85, 123, 121, 0.09);
+}
+
+.ee-lg-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ee-lg-dropzone__preview {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 200ms ease;
+  pointer-events: none;
+}
+
+.ee-lg-dropzone__img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+.ee-lg-dropzone__preview.is-visible {
+  opacity: 0.42;
+}
+
+.ee-lg-dropzone__prompt {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 16px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(8px);
+}
+
+html.dark .ee-lg-dropzone__prompt {
+  background: rgba(18, 22, 27, 0.78);
+}
+
+.ee-lg-dropzone__title {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.ee-lg-dropzone__hint {
+  font-size: 12px;
+  opacity: 0.72;
+}
+
+.ee-lg-url-form {
+  display: flex;
+  gap: 8px;
+}
+
+.ee-lg-url-input {
+  flex: 1 1 auto;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(22, 26, 30, 0.16);
+  background: rgba(255, 255, 255, 0.78);
+  color: inherit;
+  font-size: 13px;
+}
+
+html.dark .ee-lg-url-input {
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ee-lg-btn-solid {
+  min-height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: #1B2026;
+  color: #FFFFFF;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+html.dark .ee-lg-btn-solid {
+  background: #EDF1F5;
+  color: #12161A;
+}
+
+.ee-lg-btn-ghost {
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(22, 26, 30, 0.18);
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+html.dark .ee-lg-btn-ghost {
+  border-color: rgba(255, 255, 255, 0.20);
+}
+
+.ee-lg-btn-ghost:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.ee-lg-bg-error {
+  margin: 0;
+  font-size: 12.5px;
+  color: #C93545;
+}
+
+html.dark .ee-lg-bg-error {
+  color: #FF8A96;
+}
+
+.ee-lg-stage {
+  position: relative;
+  min-height: 268px;
+  border-radius: 22px;
+  overflow: hidden;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+}
+
+.ee-lg-stage__backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* Monochrome architectural optical grid to prove pure geometric glass refraction */
+.ee-lg-stage[data-scene="dark"] {
+  background: linear-gradient(180deg, #12171C 0%, #1F262E 52%, #0E1216 100%);
+  color: #FFFFFF;
+}
+
+.ee-lg-stage[data-scene="dark"] .ee-lg-stage__backdrop {
+  background-image:
+    radial-gradient(circle at 26% 32%, rgba(255, 255, 255, 0.22), transparent 36%),
+    radial-gradient(circle at 74% 64%, rgba(235, 230, 218, 0.16), transparent 40%),
+    linear-gradient(to right, rgba(255, 255, 255, 0.22) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.22) 1px, transparent 1px);
+  background-size: auto, auto, 22px 22px, 22px 22px;
+}
+
+.ee-lg-stage[data-scene="light"] {
+  background: linear-gradient(180deg, #CBD3DA 0%, #E1E6EA 52%, #B8C2CA 100%);
+  color: #161A1E;
+}
+
+.ee-lg-stage[data-scene="light"] .ee-lg-stage__backdrop {
+  background-image:
+    radial-gradient(circle at 24% 28%, rgba(255, 255, 255, 0.56), transparent 42%),
+    linear-gradient(to right, rgba(22, 28, 34, 0.20) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(22, 28, 34, 0.20) 1px, transparent 1px);
+  background-size: auto, 22px 22px, 22px 22px;
+}
+
+.ee-lg-stage__top,
+.ee-lg-stage__dock {
+  position: relative;
+  z-index: 1;
+}
+
+.ee-lg-stage__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ee-lg-demo-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 220px;
+  max-width: 340px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+}
+
+.ee-lg-demo-search__input {
+  width: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #161A1E;
+  font-size: 13.5px;
+}
+
+.ee-lg-demo-btn {
+  min-height: 44px;
+  padding: 0 18px;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ee-lg-stage[data-scene="dark"] .ee-lg-demo-btn,
+.ee-lg-stage[data-scene="dark"] .ee-lg-demo-bar {
+  background-color: rgba(255, 255, 255, 0.11);
+  color: #FFFFFF;
+}
+
+.ee-lg-stage[data-scene="light"] .ee-lg-demo-btn,
+.ee-lg-stage[data-scene="light"] .ee-lg-demo-bar {
+  background-color: rgba(255, 255, 255, 0.36);
+  color: #161A1E;
+}
+
+.ee-lg-stage__dock {
+  display: flex;
+  justify-content: center;
+}
+
+.ee-lg-demo-bar {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(68px, 1fr));
+  align-items: center;
+  height: 58px;
+  padding: 4px;
+  border-radius: 999px;
+  user-select: none;
+  touch-action: pan-y;
+}
+
+.ee-lg-demo-bar__thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  pointer-events: none;
+  transition: left 420ms var(--ee-lg-spring-ease), transform 420ms var(--ee-lg-spring-ease);
+}
+
+.ee-lg-stage[data-scene="light"] .ee-lg-demo-bar__thumb {
+  background: rgba(255, 255, 255, 0.64);
+}
+
+.ee-lg-demo-bar__tab {
+  position: relative;
+  z-index: 1;
+  min-height: 44px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}

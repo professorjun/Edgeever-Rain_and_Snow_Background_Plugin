@@ -1,0 +1,474 @@
+/**
+ * EdgeEver DOM surface enhancer.
+ * Assigns glass roles to floating controls & transient Radix surfaces without
+ * hijacking fixed/absolute positioning.
+ */
+
+import type { EnvironmentState } from "./env";
+import { GlassFilterRegistry } from "./filter-registry";
+import { clamp } from "./optics";
+import { attachTactilePhysics, type TactileBinding } from "./physics";
+import type { LiquidGlassSettings } from "./types";
+
+export interface GlassOpacityVars {
+  sidebarBg: string;
+  listBg: string;
+  editorBg: string;
+  cardActiveBg: string;
+  blurPx: string;
+}
+
+/**
+ * Maps a continuous 0%–85% glass surface opacity slider onto coordinated
+ * translucent panel fills and blur depth for light & dark themes.
+ * Strictly 0% -> fully transparent (alpha 0, blur 0px, no frosted veil).
+ */
+export function computeGlassOpacityVars(opacityPercent: number, dark: boolean): GlassOpacityVars {
+  const pct = clamp(Math.round(opacityPercent), 0, 85);
+  if (pct === 0) {
+    return {
+      sidebarBg: dark ? "rgba(12, 16, 20, 0.000)" : "rgba(255, 255, 255, 0.000)",
+      listBg: dark ? "rgba(14, 18, 22, 0.000)" : "rgba(255, 255, 255, 0.000)",
+      editorBg: dark ? "rgba(12, 16, 20, 0.000)" : "rgba(252, 253, 254, 0.000)",
+      cardActiveBg: dark ? "rgba(255, 255, 255, 0.060)" : "rgba(255, 255, 255, 0.140)",
+      blurPx: "0px",
+    };
+  }
+
+  const p = pct / 100;
+  // Smooth ramp from 0px at 0% up to ~18px at 85% with zero sudden jump
+  const blur = Math.round(p * 21.2 * 10) / 10;
+  const editorBoost = Math.min(p * 1.4, 0.22);
+
+  if (dark) {
+    const sidebarA = clamp(p * 1.04, 0.01, 0.86);
+    const listA = clamp(p * 1.18, 0.01, 0.88);
+    const editorA = clamp(p + editorBoost, 0.02, 0.90);
+    const cardA = clamp(0.06 + p * 0.34, 0.06, 0.36);
+    return {
+      sidebarBg: `rgba(12, 16, 20, ${sidebarA.toFixed(3)})`,
+      listBg: `rgba(14, 18, 22, ${listA.toFixed(3)})`,
+      editorBg: `rgba(12, 16, 20, ${editorA.toFixed(3)})`,
+      cardActiveBg: `rgba(255, 255, 255, ${cardA.toFixed(3)})`,
+      blurPx: `${blur}px`,
+    };
+  }
+
+  const sidebarA = clamp(p * 0.80, 0.01, 0.82);
+  const listA = clamp(p, 0.01, 0.85);
+  const editorA = clamp(p + editorBoost, 0.02, 0.92);
+  const cardA = clamp(0.14 + p * 0.88, 0.14, 0.88);
+  return {
+    sidebarBg: `rgba(255, 255, 255, ${sidebarA.toFixed(3)})`,
+    listBg: `rgba(255, 255, 255, ${listA.toFixed(3)})`,
+    editorBg: `rgba(252, 253, 254, ${editorA.toFixed(3)})`,
+    cardActiveBg: `rgba(255, 255, 255, ${cardA.toFixed(3)})`,
+    blurPx: `${blur}px`,
+  };
+}
+
+export type GlassRole = "clear-bar" | "clear-button" | "search" | "tinted-menu" | "tinted-dialog";
+
+interface ManagedSurface {
+  role: GlassRole;
+  filterKey: string | null;
+}
+
+const ROLE_ATTR = "data-ee-lg-role";
+const TACTILE_ATTR = "data-ee-lg-tactile";
+const POS_REL_ATTR = "data-ee-lg-pos-rel";
+
+const SELECTOR_RULES: Array<{ selector: string; role: GlassRole; tactile: boolean }> = [
+  { selector: ".edgeever-create-memo-split", role: "clear-bar", tactile: true },
+  {
+    selector:
+      '#edgeever-notebook-sidebar nav[aria-label="辅助入口"], #edgeever-notebook-sidebar nav[aria-label*="Utility"], #edgeever-notebook-sidebar nav[aria-label*="Quick"]',
+    role: "clear-bar",
+    tactile: false,
+  },
+  {
+    selector:
+      '#edgeever-notebook-sidebar nav[aria-label="辅助入口"] > button, #edgeever-notebook-sidebar nav[aria-label="辅助入口"] > a, #edgeever-notebook-sidebar nav[aria-label*="Utility"] > button',
+    role: "clear-button",
+    tactile: true,
+  },
+  {
+    selector:
+      '.edgeever-workspace-editor button[class*="rounded-full"][class*="shadow"], .edgeever-workspace-shell button[class*="fixed"][class*="rounded-full"]',
+    role: "clear-button",
+    tactile: true,
+  },
+  {
+    selector:
+      '.edgeever-workspace-editor div[class*="absolute"][class*="bottom-"][class*="rounded"], .edgeever-workspace-editor div[class*="fixed"][class*="bottom-"][class*="rounded"]',
+    role: "clear-bar",
+    tactile: false,
+  },
+  { selector: '[data-ee-lg-surface="clear-bar"]', role: "clear-bar", tactile: true },
+  { selector: '[data-ee-lg-surface="clear-button"]', role: "clear-button", tactile: true },
+  { selector: '[data-ee-lg-surface="search"]', role: "search", tactile: false },
+  { selector: '[data-ee-lg-surface="tinted-menu"]', role: "tinted-menu", tactile: false },
+  {
+    selector:
+      '[data-radix-popper-content-wrapper] > [role="menu"], [data-radix-popper-content-wrapper] > [role="listbox"], [data-radix-popper-content-wrapper] > [data-state="open"]:not([role="tooltip"])',
+    role: "tinted-menu",
+    tactile: false,
+  },
+  {
+    selector: '[role="dialog"][data-state="open"]:not([data-ee-lg-solid="true"])',
+    role: "tinted-dialog",
+    tactile: false,
+  },
+];
+
+function bezelForRole(role: GlassRole, height: number): number {
+  switch (role) {
+    case "clear-button":
+      return Math.min(20, Math.max(10, height * 0.36));
+    case "clear-bar":
+      return Math.min(22, Math.max(11, height * 0.34));
+    case "search":
+      return Math.min(18, Math.max(10, height * 0.30));
+    case "tinted-menu":
+      return 18;
+    case "tinted-dialog":
+      return 20;
+  }
+}
+
+function radiusForRole(role: GlassRole, el: HTMLElement, width: number, height: number): number {
+  const halfMin = Math.min(width, height) / 2;
+  if (role === "clear-bar" || role === "clear-button" || role === "search") {
+    return halfMin;
+  }
+  if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+    const parsed = Number.parseFloat(window.getComputedStyle(el).borderRadius || "");
+    if (Number.isFinite(parsed) && parsed > 0) return Math.min(parsed, halfMin);
+  }
+  return role === "tinted-dialog" ? 24 : 22;
+}
+
+export class EdgeEverGlassEnhancer {
+  private readonly doc: Document;
+  private readonly registry: GlassFilterRegistry;
+  private readonly managed = new Map<HTMLElement, ManagedSurface>();
+  private readonly onOverlayOpened?: (el: HTMLElement) => void;
+  private settings: LiquidGlassSettings;
+  private env: EnvironmentState;
+  private mutationObserver: MutationObserver | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+  private tactile: TactileBinding | null = null;
+  private scanScheduled = false;
+
+  constructor(
+    doc: Document,
+    settings: LiquidGlassSettings,
+    env: EnvironmentState,
+    onOverlayOpened?: (el: HTMLElement) => void,
+  ) {
+    this.doc = doc;
+    this.settings = settings;
+    this.env = env;
+    this.onOverlayOpened = onOverlayOpened;
+    this.registry = new GlassFilterRegistry(doc);
+  }
+
+  start(): void {
+    this.applyRootAttributes();
+    this.tactile = attachTactilePhysics(
+      this.doc.documentElement,
+      () => this.env.reducedMotion,
+      () => this.env.finePointer,
+    );
+
+    if (typeof ResizeObserver !== "undefined") {
+      this.resizeObserver = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const el = entry.target as HTMLElement;
+          if (this.managed.has(el)) this.refreshElementFilter(el);
+        }
+      });
+    }
+
+    if (typeof MutationObserver !== "undefined") {
+      this.mutationObserver = new MutationObserver((records) => {
+        const relevant = records.some((rec) => {
+          const target = rec.target;
+          if (!(target instanceof Element)) return true;
+          const id = target.id || "";
+          if (id.startsWith("edgeever-liquid-glass-") || id.startsWith("ee-lg-desktop-")) {
+            return false;
+          }
+          if (target.closest("#ee-lg-desktop-titlebar, #ee-lg-desktop-toast-host, #edgeever-liquid-glass-scan")) {
+            return false;
+          }
+          return true;
+        });
+        if (relevant) this.scheduleScan();
+      });
+      this.mutationObserver.observe(this.doc.body ?? this.doc.documentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["class", "data-state", "data-ee-lg-surface"],
+      });
+    }
+
+    this.scan();
+  }
+
+  update(settings: LiquidGlassSettings, env: EnvironmentState): void {
+    this.settings = settings;
+    this.env = env;
+    this.applyRootAttributes();
+    this.refreshAllFilters();
+    this.scan();
+  }
+
+  /** Re-asserts all root transparency attributes, CSS variables, and filters after tab/window switch. */
+  reassert(): void {
+    this.applyRootAttributes();
+    this.refreshAllFilters();
+    this.scan();
+  }
+
+  getStats(): { managedCount: number; activeFilters: number; engine: "svg" | "frost" | "opaque" } {
+    return {
+      managedCount: this.managed.size,
+      activeFilters: this.registry.getActiveCount(),
+      engine: this.resolveEngine(),
+    };
+  }
+
+  resolveEngine(): "svg" | "frost" | "opaque" {
+    if (this.env.reducedTransparency || this.env.forcedColors) return "opaque";
+    if (this.settings.surfaceMode === "clear" && this.env.supportsBackdropSvg) return "svg";
+    return "frost";
+  }
+
+  private applyRootAttributes(): void {
+    const html = this.doc.documentElement;
+    const engine = this.resolveEngine();
+    const setAttr = (name: string, value: string) => {
+      if (html.getAttribute(name) !== value) {
+        html.setAttribute(name, value);
+      }
+    };
+    const setVar = (name: string, value: string) => {
+      if (html.style.getPropertyValue(name) !== value) {
+        html.style.setProperty(name, value);
+      }
+    };
+
+    setAttr("data-ee-lg-active", "true");
+    setAttr("data-ee-lg-mode", this.settings.surfaceMode);
+    setAttr("data-ee-lg-engine", engine);
+    setAttr("data-ee-lg-weather", this.settings.weatherMode);
+    setAttr("data-ee-lg-clarity", this.settings.glassClarity);
+    setAttr("data-ee-lg-opacity", String(clamp(Math.round(this.settings.glassOpacity), 0, 85)));
+    setAttr("data-ee-lg-rain", this.settings.rainIntensity);
+    setAttr("data-ee-lg-fog", this.settings.windowFog);
+    setAttr("data-ee-lg-strength", this.settings.refractionStrength);
+    setAttr("data-ee-lg-reduced-motion", this.env.reducedMotion ? "true" : "false");
+    setAttr("data-ee-lg-reduced-transparency", this.env.reducedTransparency ? "true" : "false");
+
+    const isDark = html.classList.contains("dark");
+    const vars = computeGlassOpacityVars(this.settings.glassOpacity, isDark);
+    setVar("--ee-lg-pane-sidebar-bg", vars.sidebarBg);
+    setVar("--ee-lg-pane-list-bg", vars.listBg);
+    setVar("--ee-lg-pane-editor-bg", vars.editorBg);
+    setVar("--ee-lg-card-active-bg", vars.cardActiveBg);
+    setVar("--ee-lg-pane-blur", vars.blurPx);
+    // Inline host workspace surface tokens so host theme re-application after focus/tab switch
+    // cannot override transparent canvas/panes back to opaque fills.
+    setVar("--workspace-canvas", "transparent");
+    setVar("--workspace-sidebar", vars.sidebarBg);
+    setVar("--workspace-memo-list", vars.listBg);
+    setVar("--workspace-editor", vars.editorBg);
+  }
+
+  private scheduleScan(): void {
+    if (this.scanScheduled) return;
+    this.scanScheduled = true;
+    const raf =
+      typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+        ? window.requestAnimationFrame.bind(window)
+        : (cb: FrameRequestCallback) => setTimeout(() => cb(0), 16);
+    raf(() => {
+      this.scanScheduled = false;
+      this.scan();
+    });
+  }
+
+  scan(): void {
+    const found = new Map<HTMLElement, { role: GlassRole; tactile: boolean }>();
+
+    const searchInputs = this.doc.querySelectorAll<HTMLInputElement>(
+      '.edgeever-workspace-memo-list input[role="searchbox"], .edgeever-workspace-shell input[type="search"]',
+    );
+    for (const input of searchInputs) {
+      const container = input.closest<HTMLElement>("div, label") ?? input;
+      if (!found.has(container)) {
+        found.set(container, { role: "search", tactile: false });
+      }
+    }
+
+    for (const rule of SELECTOR_RULES) {
+      const nodes = this.doc.querySelectorAll<HTMLElement>(rule.selector);
+      for (const el of nodes) {
+        if (el.closest(".ProseMirror, .x6-graph-svg")) continue;
+        if (!found.has(el)) {
+          found.set(el, { role: rule.role, tactile: rule.tactile });
+        }
+      }
+    }
+
+    for (const [el] of this.managed) {
+      if (!el.isConnected || !found.has(el)) {
+        this.unmanage(el);
+      }
+    }
+
+    for (const [el, spec] of found) {
+      const existing = this.managed.get(el);
+      if (!existing) {
+        el.setAttribute(ROLE_ATTR, spec.role);
+        if (spec.tactile) el.setAttribute(TACTILE_ATTR, "true");
+        if (
+          (spec.role === "clear-bar" || spec.role === "clear-button") &&
+          typeof window !== "undefined" &&
+          typeof window.getComputedStyle === "function" &&
+          window.getComputedStyle(el).position === "static"
+        ) {
+          el.setAttribute(POS_REL_ATTR, "true");
+        }
+        this.managed.set(el, { role: spec.role, filterKey: null });
+        this.resizeObserver?.observe(el);
+        this.refreshElementFilter(el);
+        if (spec.role === "tinted-dialog" || spec.role === "tinted-menu") {
+          this.onOverlayOpened?.(el);
+        }
+      } else if (existing.role !== spec.role) {
+        existing.role = spec.role;
+        el.setAttribute(ROLE_ATTR, spec.role);
+        this.refreshElementFilter(el);
+      }
+    }
+  }
+
+  private refreshAllFilters(): void {
+    for (const [el] of this.managed) {
+      this.refreshElementFilter(el);
+    }
+  }
+
+  private refreshElementFilter(el: HTMLElement): void {
+    const state = this.managed.get(el);
+    if (!state) return;
+
+    const engine = this.resolveEngine();
+    const forceMode = el.getAttribute("data-ee-lg-override-mode");
+    const useSvg =
+      engine === "svg" &&
+      forceMode !== "frosted" &&
+      (forceMode === "clear" || this.settings.surfaceMode === "clear");
+
+    if (!useSvg) {
+      if (state.filterKey) {
+        this.registry.release(state.filterKey);
+        state.filterKey = null;
+      }
+      el.style.removeProperty("--ee-lg-filter");
+      return;
+    }
+
+    const rect = el.getBoundingClientRect();
+    const width = rect.width > 0 ? rect.width : el.offsetWidth || 120;
+    const height = rect.height > 0 ? rect.height : el.offsetHeight || 44;
+    if (width < 16 || height < 16) return;
+
+    const variant: "clear" | "tinted" =
+      state.role === "clear-bar" || state.role === "clear-button" ? "clear" : "tinted";
+    const radius = radiusForRole(state.role, el, width, height);
+    const bezel = bezelForRole(state.role, height);
+
+    const { filterId, key } = this.registry.acquire({
+      width,
+      height,
+      radius,
+      bezel,
+      variant,
+      strength: this.settings.refractionStrength,
+      dpr: this.env.dpr,
+    });
+
+    if (state.filterKey && state.filterKey !== key) {
+      this.registry.release(state.filterKey);
+    }
+    state.filterKey = key;
+    el.style.setProperty("--ee-lg-filter", `url(#${filterId})`);
+  }
+
+  private unmanage(el: HTMLElement): void {
+    const state = this.managed.get(el);
+    if (!state) return;
+    if (state.filterKey) this.registry.release(state.filterKey);
+    this.resizeObserver?.unobserve(el);
+    el.removeAttribute(ROLE_ATTR);
+    el.removeAttribute(TACTILE_ATTR);
+    el.removeAttribute(POS_REL_ATTR);
+    el.removeAttribute("data-ee-lg-pressed");
+    el.style.removeProperty("--ee-lg-filter");
+    el.style.removeProperty("--ee-lg-glint-x");
+    el.style.removeProperty("--ee-lg-glint-y");
+    el.style.removeProperty("--ee-lg-glint-angle");
+    el.style.removeProperty("--ee-lg-drag-sx");
+    el.style.removeProperty("--ee-lg-drag-sy");
+    el.style.removeProperty("--ee-lg-drag-tx");
+    this.managed.delete(el);
+  }
+
+  dispose(): void {
+    this.mutationObserver?.disconnect();
+    this.mutationObserver = null;
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    this.tactile?.dispose();
+    this.tactile = null;
+
+    for (const el of Array.from(this.managed.keys())) {
+      this.unmanage(el);
+    }
+    this.registry.dispose();
+
+    const html = this.doc.documentElement;
+    for (const attr of [
+      "data-ee-lg-active",
+      "data-ee-lg-mode",
+      "data-ee-lg-engine",
+      "data-ee-lg-weather",
+      "data-ee-lg-clarity",
+      "data-ee-lg-opacity",
+      "data-ee-lg-rain",
+      "data-ee-lg-fog",
+      "data-ee-lg-strength",
+      "data-ee-lg-reduced-motion",
+      "data-ee-lg-reduced-transparency",
+    ]) {
+      html.removeAttribute(attr);
+    }
+    for (const prop of [
+      "--ee-lg-pane-sidebar-bg",
+      "--ee-lg-pane-list-bg",
+      "--ee-lg-pane-editor-bg",
+      "--ee-lg-card-active-bg",
+      "--ee-lg-pane-blur",
+      "--workspace-canvas",
+      "--workspace-sidebar",
+      "--workspace-memo-list",
+      "--workspace-editor",
+    ]) {
+      html.style.removeProperty(prop);
+    }
+  }
+}

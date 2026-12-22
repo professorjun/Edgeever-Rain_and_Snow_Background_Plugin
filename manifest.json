@@ -1,0 +1,226 @@
+{
+  "type": "plugin",
+  "id": "com.stylekit.edgeever.liquid-glass",
+  "name": "Liquid Glass Appearance",
+  "version": "3.5.0",
+  "apiVersion": "2",
+  "settingsUi": "host",
+  "description": "Clean colorless Liquid Glass for EdgeEver with custom background image import window, transparent WebGL 3D snowfall / rain refraction, and 0%-85% continuous glass opacity.",
+  "locales": {
+    "zh-CN": {
+      "name": "液态玻璃 · 自定义背景与雨雪（Liquid Glass）",
+      "description": "去除内置假背景，提供专属「导入背景图片」窗口，支持本地上传/拖拽或图片链接；配合透明 WebGL 3D 景深雪景 / 真实雨窗折射与 0% 全透明滑条。"
+    }
+  },
+  "author": "LWY",
+  "entry": "./main.js",
+  "platforms": ["web", "desktop"],
+  "permissions": ["ui:commands", "ui:navigation", "ui:notices", "ui:panels", "storage"],
+  "settings": {
+    "fields": [
+      {
+        "key": "weather_mode",
+        "type": "select",
+        "label": "Window weather effect",
+        "description": "Switch between transparent 3D depth-of-field snowfall, real rain refraction (on imported image), or dry glass.",
+        "default": "snow",
+        "options": [
+          { "value": "snow", "label": "3D Depth Snowfall (WebGL)" },
+          { "value": "rain", "label": "Real Rain Glass (Refraction)" },
+          { "value": "dry", "label": "Dry Clear Glass" }
+        ],
+        "locales": {
+          "zh-CN": {
+            "label": "玻璃天气特效模式",
+            "description": "一键切换透明 WebGL 3D 景深飘雪、真实雨窗折射或无粒子干燥玻璃。",
+            "options": {
+              "snow": "3D 景深雪景（WebGL 飘雪）",
+              "rain": "真实雨窗（凸透镜折射）",
+              "dry": "干燥玻璃（无雨雪）"
+            }
+          }
+        }
+      },
+      {
+        "key": "rain_intensity",
+        "type": "select",
+        "label": "Weather intensity",
+        "description": "Controls snowfall volume in Snow mode or raindrop density in Rain mode.",
+        "default": "medium",
+        "options": [
+          { "value": "off", "label": "Off" },
+          { "value": "light", "label": "Light (Flurries / mist)" },
+          { "value": "medium", "label": "Natural (Recommended)" },
+          { "value": "heavy", "label": "Heavy (Snowstorm / shower)" }
+        ],
+        "locales": {
+          "zh-CN": {
+            "label": "雨雪密度档位",
+            "description": "在雪景模式下控制 3D 飘雪密度，在雨窗模式下控制雨滴密度。",
+            "options": {
+              "off": "暂停",
+              "light": "轻柔（细雪 / 微雨）",
+              "medium": "自然（推荐）",
+              "heavy": "浓郁（纷雪 / 大雨）"
+            }
+          }
+        }
+      },
+      {
+        "key": "glass_clarity",
+        "type": "select",
+        "label": "Glass transparency preset",
+        "description": "Quick preset for panel clarity; fine-tune 0%-85% below or in the studio panel.",
+        "default": "crystal",
+        "options": [
+          { "value": "ultra-clear", "label": "Fully transparent (0%)" },
+          { "value": "crystal", "label": "Pure crystal glass (24%, Recommended)" },
+          { "value": "balanced", "label": "Soft frosted reading glass (48%)" }
+        ],
+        "locales": {
+          "zh-CN": {
+            "label": "玻璃透明质感预设",
+            "description": "快捷切换透明质感档位；可在下方或光学工坊精细调节 0%–85%。",
+            "options": {
+              "ultra-clear": "全透 0%（无模糊直透背景）",
+              "crystal": "纯净水晶玻璃（24%，推荐）",
+              "balanced": "柔雾护眼玻璃（48%）"
+            }
+          }
+        }
+      },
+      {
+        "key": "glass_opacity",
+        "type": "number",
+        "label": "Glass surface opacity (%)",
+        "description": "Fine-tunes panel surface opacity from fully transparent (0%) to frosted (85%), synchronized with the studio slider.",
+        "default": 24,
+        "min": 0,
+        "max": 85,
+        "step": 1,
+        "locales": {
+          "zh-CN": {
+            "label": "玻璃底色浓度 / 不透明度（%）",
+            "description": "按 1% 精度调节三栏玻璃透明程度（0% 全透明无模糊 — 85% 柔雾偏实），与光学工坊滑条实时同步。"
+          }
+        }
+      },
+      {
+        "key": "window_fog",
+        "type": "select",
+        "label": "Rain condensation mist",
+        "description": "Applies subtle condensation mist over imported background images in Rain mode.",
+        "default": "medium",
+        "options": [
+          { "value": "low", "label": "Subtle mist" },
+          { "value": "medium", "label": "Natural condensation (Recommended)" },
+          { "value": "high", "label": "Steamy rain window" }
+        ],
+        "locales": {
+          "zh-CN": {
+            "label": "雨窗凝雾浓度",
+            "description": "在雨窗模式下控制导入背景图上的自然水雾感，雨滴滑过后会擦出清澈水痕。",
+            "options": {
+              "low": "微雾清透",
+              "medium": "自然凝雾（推荐）",
+              "high": "浓郁雨雾"
+            }
+          }
+        }
+      },
+      {
+        "key": "surface_mode",
+        "type": "select",
+        "label": "Control refraction engine",
+        "description": "Chromium enables live SVG displacement refraction on floating controls.",
+        "default": "clear",
+        "options": [
+          { "value": "clear", "label": "Clear SVG displacement refraction" },
+          { "value": "frosted", "label": "Calibrated frost fallback" }
+        ],
+        "locales": {
+          "zh-CN": {
+            "label": "控件折射引擎",
+            "description": "Chromium 默认启用真实 SVG 背景位移折射；可切磨砂模式做同位置对比。",
+            "options": {
+              "clear": "清透折射（真实 SVG 位移）",
+              "frosted": "校准磨砂（降级对比）"
+            }
+          }
+        }
+      },
+      {
+        "key": "refraction_strength",
+        "type": "select",
+        "label": "Bezel lens curvature",
+        "description": "Adjusts edge refraction amplitude along the curved glass rim.",
+        "default": "balanced",
+        "options": [
+          { "value": "subtle", "label": "Subtle" },
+          { "value": "balanced", "label": "Balanced (Recommended)" },
+          { "value": "pronounced", "label": "Pronounced" }
+        ],
+        "locales": {
+          "zh-CN": {
+            "label": "玻璃边缘折射曲率",
+            "description": "调节悬浮控件 8–24px 曲面边带的 Snell 折射幅度。",
+            "options": {
+              "subtle": "克制",
+              "balanced": "标准（推荐）",
+              "pronounced": "明显"
+            }
+          }
+        }
+      },
+      {
+        "key": "optical_scan",
+        "type": "boolean",
+        "label": "Subtle optical scan reveal",
+        "description": "Monochrome silver optical scan line when opening floating panels or menus.",
+        "default": false,
+        "locales": {
+          "zh-CN": {
+            "label": "银白光学扫描揭示（可选）",
+            "description": "打开悬浮面板时以克制的银白色光学扫描线揭示。"
+          }
+        }
+      },
+      {
+        "key": "desktop_window_material",
+        "type": "boolean",
+        "label": "Desktop native glass window material",
+        "description": "Enables macOS vibrancy or Windows 11 Mica/Acrylic on EdgeEver Desktop when supported.",
+        "default": true,
+        "locales": {
+          "zh-CN": {
+            "label": "桌面端原生玻璃窗口材质",
+            "description": "在 macOS 与 Windows 11 官方桌面端启用原生半透明窗口材质。"
+          }
+        }
+      },
+      {
+        "key": "desktop_material_mode",
+        "type": "select",
+        "label": "Desktop window material type",
+        "description": "Mica follows wallpaper only (no other-window color bleeding). Acrylic samples windows behind. None keeps solid/custom background.",
+        "default": "mica",
+        "options": [
+          { "value": "mica", "label": "Mica (Wallpaper tint, stable)" },
+          { "value": "glass", "label": "Acrylic (Samples windows behind)" },
+          { "value": "none", "label": "Off (Solid / custom image only)" }
+        ],
+        "locales": {
+          "zh-CN": {
+            "label": "官方桌面端材质类型",
+            "description": "Mica 仅采集桌面壁纸色调，切其他窗口不会粘上别的窗口色；Acrylic 实时模糊背后窗口（失焦时 Win11 系统会切回灰底）；官方桌面端暂未开放无模糊真透明接口。",
+            "options": {
+              "mica": "Mica 云母（推荐：稳不粘窗色）",
+              "glass": "Acrylic 亚克力（采样背后窗口）",
+              "none": "关闭原生材质（素底 / 自定义背景图）"
+            }
+          }
+        }
+      }
+    ]
+  }
+}
