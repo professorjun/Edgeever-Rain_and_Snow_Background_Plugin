@@ -180,9 +180,11 @@ describe("EdgeEver Plugin API v2 manifest & pure achromatic glass styles contrac
 
   it("enforces pure colorless glass styling without neon/rainbow colors or positioning hijack", () => {
     const license = readFileSync(path.join(rootDir, "LICENSE"), "utf8");
-    expect(license).toContain("glassy-liquid");
-    expect(license).toContain("liquid-glass-react");
-    expect(license).toContain("shuding/liquid-glass");
+    expect(license).toContain("MIT License");
+    const notices = readFileSync(path.join(rootDir, "THIRD_PARTY_NOTICES.md"), "utf8");
+    expect(notices).toContain("glassy-liquid");
+    expect(notices).toContain("liquid-glass-react");
+    expect(notices).toContain("shuding/liquid-glass");
 
     const css = readFileSync(path.join(rootDir, "src", "styles.css"), "utf8");
     expect(css).toContain("--ee-lg-pane-border");
