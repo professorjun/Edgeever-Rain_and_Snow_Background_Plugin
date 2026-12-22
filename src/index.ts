@@ -17,6 +17,7 @@ import { readEnvironmentState, watchEnvironment, type EnvironmentState } from ".
 import { mountOpticalInspector } from "./inspector";
 import { clamp } from "./optics";
 import { RainWindowGL } from "./rain-glass-gl";
+import { RaindropMergeEngine } from "./raindrop-merge-engine";
 import { OpticalScanController } from "./scan-effect";
 import {
   CLARITY_OPACITY_PRESETS,
@@ -85,7 +86,10 @@ async function loadSettings(context: PluginContext): Promise<LiquidGlassSettings
         ? (refractionStrength as RefractionStrength)
         : DEFAULT_SETTINGS.refractionStrength,
     weatherMode:
-      weatherMode === "rain" || weatherMode === "snow" || weatherMode === "dry"
+      weatherMode === "rain" ||
+      weatherMode === "snow" ||
+      weatherMode === "merge" ||
+      weatherMode === "dry"
         ? (weatherMode as WeatherMode)
         : DEFAULT_SETTINGS.weatherMode,
     rainIntensity:
@@ -134,15 +138,26 @@ const plugin: EdgeEverPlugin = {
     bgLayer.start();
 
     const scanCtrl = new OpticalScanController(document, settings.opticalScan, env.reducedMotion);
+    const glWeatherMode = settings.weatherMode === "merge" ? "dry" : settings.weatherMode;
     const rainWindow = new RainWindowGL(
       document,
-      settings.weatherMode,
+      glWeatherMode,
       settings.rainIntensity,
       settings.windowFog,
       env.reducedMotion,
     );
     rainWindow.start();
     rainWindow.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+
+    const mergeEngine = new RaindropMergeEngine(
+      document,
+      settings.weatherMode === "merge",
+      settings.rainIntensity,
+      settings.windowFog,
+      env.reducedMotion,
+    );
+    mergeEngine.start();
+    mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
 
     const enhancer = new EdgeEverGlassEnhancer(document, settings, env, (overlayEl) => {
       if (settings.opticalScan) scanCtrl.triggerOnElement(overlayEl);
@@ -199,13 +214,16 @@ const plugin: EdgeEverPlugin = {
 
     const applyAll = () => {
       bgLayer.update(customBg);
+      const isMerge = settings.weatherMode === "merge";
       rainWindow.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
       rainWindow.update(
-        settings.weatherMode,
+        isMerge ? "dry" : settings.weatherMode,
         settings.rainIntensity,
         settings.windowFog,
         env.reducedMotion,
       );
+      mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+      mergeEngine.update(isMerge, settings.rainIntensity, settings.windowFog, env.reducedMotion);
       enhancer.update(settings, env);
       scanCtrl.update(settings.opticalScan, env.reducedMotion);
       notifyOpacity();
@@ -216,6 +234,7 @@ const plugin: EdgeEverPlugin = {
       customBg = next;
       bgLayer.update(customBg);
       rainWindow.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+      mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
       notifyOpacity();
     };
 
@@ -292,6 +311,7 @@ const plugin: EdgeEverPlugin = {
         bgLayer.reassert();
         enhancer.reassert();
         rainWindow.resume();
+        mergeEngine.resume();
         if (forceDesktopMaterial) {
           const html = document.documentElement;
           const shouldHaveNativeTransparent =
@@ -416,14 +436,15 @@ const plugin: EdgeEverPlugin = {
 
     const disposeToggleWeatherCmd = context.commands.register({
       id: "cycle-weather-mode",
-      title: "切换天气特效（3D 景深雪景 / 真实雨窗 / 干燥玻璃）",
+      title: "切换天气特效（3D 雪景 / 真实雨窗 / 水珠融合 / 干燥玻璃）",
       run: async () => {
-        const order: WeatherMode[] = ["snow", "rain", "dry"];
+        const order: WeatherMode[] = ["snow", "rain", "merge", "dry"];
         const next = order[(order.indexOf(settings.weatherMode) + 1) % order.length]!;
         await patchSettings({ weatherMode: next });
         const labels: Record<WeatherMode, string> = {
           snow: "已切换为 3D 景深雪景模式",
-          rain: "已切换为真实雨窗模式",
+          rain: "已切换为真实雨窗模式（WebGL）",
+          merge: "已切换为水珠融合模式（rainyday 风格）",
           dry: "已切换为干燥清透玻璃模式",
         };
         context.ui.showNotice(labels[next]);
@@ -493,6 +514,7 @@ const plugin: EdgeEverPlugin = {
       scanCtrl.dispose();
       enhancer.dispose();
       rainWindow.dispose();
+      mergeEngine.dispose();
       bgLayer.dispose();
       if (desktopMaterialApplied && desktopMaterialApplied !== "none" && context.ui.window) {
         void context.ui.window

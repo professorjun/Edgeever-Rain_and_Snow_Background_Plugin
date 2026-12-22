@@ -1103,7 +1103,9 @@ var EdgeEverGlassEnhancer = class {
           if (id.startsWith("edgeever-liquid-glass-") || id.startsWith("ee-lg-desktop-")) {
             return false;
           }
-          if (target.closest("#ee-lg-desktop-titlebar, #ee-lg-desktop-toast-host, #edgeever-liquid-glass-scan")) {
+          if (target.closest(
+            "#edgeever-liquid-glass-scan, #edgeever-liquid-glass-raindrop-merge, #edgeever-liquid-glass-rain-window, #edgeever-liquid-glass-custom-bg"
+          )) {
             return false;
           }
           return true;
@@ -1432,6 +1434,7 @@ var TABS = [
 var WEATHER_OPTIONS = [
   { value: "snow", label: "3D \u666F\u6DF1\u96EA\u666F" },
   { value: "rain", label: "\u771F\u5B9E\u96E8\u7A97" },
+  { value: "merge", label: "\u6C34\u73E0\u878D\u5408" },
   { value: "dry", label: "\u5E72\u71E5\u73BB\u7483" }
 ];
 var RAIN_OPTIONS = [
@@ -1590,7 +1593,7 @@ function mountOpticalInspector(container, deps) {
   const renderState = () => {
     current = deps.getSettings();
     const live = deps.enhancer.getStats();
-    const weatherTag = current.weatherMode === "snow" ? "WebGL 3D \u96EA\u666F" : current.weatherMode === "rain" ? "WebGL \u771F\u5B9E\u96E8\u7A97" : "\u5E72\u71E5\u6E05\u900F\u73BB\u7483";
+    const weatherTag = current.weatherMode === "snow" ? "WebGL 3D \u96EA\u666F" : current.weatherMode === "rain" ? "WebGL \u771F\u5B9E\u96E8\u7A97" : current.weatherMode === "merge" ? "Canvas 2D \u6C34\u73E0\u878D\u5408" : "\u5E72\u71E5\u6E05\u900F\u73BB\u7483";
     const engineLabel = live.engine === "svg" ? `${weatherTag} + SVG \u6298\u5C04` : live.engine === "opaque" ? "\u51CF\u5C11\u900F\u660E\u5EA6\uFF08\u5B9E\u8272\uFF09" : `${weatherTag} + \u78E8\u7802`;
     badgesEl.innerHTML = `
       <span class="ee-lg-badge">${engineLabel}</span>
@@ -2623,6 +2626,490 @@ var RainWindowGL = class {
   }
 };
 
+// src/raindrop-merge-engine.ts
+var INTENSITY_CONFIG = {
+  off: { spawnPerSec: 0, maxDrops: 0, gravityScale: 0 },
+  light: { spawnPerSec: 4, maxDrops: 65, gravityScale: 0.85 },
+  medium: { spawnPerSec: 10, maxDrops: 120, gravityScale: 1 },
+  heavy: { spawnPerSec: 22, maxDrops: 190, gravityScale: 1.25 }
+};
+var FOG_ALPHA_MAP = {
+  low: 0.16,
+  medium: 0.3,
+  high: 0.46
+};
+var MIN_DROP_RADIUS = 1.6;
+var MAX_DROP_RADIUS = 15.5;
+function createMergeDrop(x, y, r, rand = Math.random) {
+  return {
+    x,
+    y,
+    r: Math.max(MIN_DROP_RADIUS, Math.min(MAX_DROP_RADIUS, r)),
+    vx: 0,
+    vy: 0,
+    trailDist: 0,
+    stickyThreshold: 3.4 + rand() * 2.2,
+    wobblePhase: rand() * Math.PI * 2
+  };
+}
+function coalesceDrops(a, b) {
+  const areaA = a.r * a.r;
+  const areaB = b.r * b.r;
+  const totalArea = areaA + areaB;
+  const mergedRadius = Math.min(MAX_DROP_RADIUS, Math.sqrt(totalArea));
+  return {
+    x: (a.x * areaA + b.x * areaB) / totalArea,
+    y: (a.y * areaA + b.y * areaB) / totalArea,
+    r: mergedRadius,
+    vx: (a.vx * areaA + b.vx * areaB) / totalArea,
+    vy: Math.max(a.vy, b.vy) * 1.04,
+    trailDist: Math.max(a.trailDist, b.trailDist),
+    stickyThreshold: Math.min(a.stickyThreshold, b.stickyThreshold),
+    wobblePhase: a.wobblePhase
+  };
+}
+function stepMergeDrops(drops, cfg, rand = Math.random) {
+  const profile = INTENSITY_CONFIG[cfg.intensity];
+  if (cfg.intensity === "off" || cfg.width <= 0 || cfg.height <= 0) {
+    return [];
+  }
+  const dt = Math.max(0, Math.min(0.05, cfg.dt));
+  const maxDrops = cfg.maxDrops ?? profile.maxDrops;
+  const next = drops.map((d) => ({ ...d }));
+  const expectedSpawns = profile.spawnPerSec * dt;
+  const wholeSpawns = Math.floor(expectedSpawns);
+  const extraSpawn = rand() < expectedSpawns - wholeSpawns ? 1 : 0;
+  const toSpawn = wholeSpawns + extraSpawn;
+  for (let i = 0; i < toSpawn && next.length < maxDrops; i++) {
+    const isHeavySeed = rand() < 0.14;
+    const r = isHeavySeed ? 4.4 + rand() * 3.2 : 1.8 + rand() * 2.2;
+    const x = rand() * cfg.width;
+    const y = isHeavySeed ? rand() * (cfg.height * 0.45) : rand() * cfg.height;
+    next.push(createMergeDrop(x, y, r, rand));
+  }
+  const spawnedTrails = [];
+  for (const d of next) {
+    d.wobblePhase += dt * (2.5 + d.r * 0.25);
+    if (d.r >= d.stickyThreshold) {
+      const gravity = (18 + d.r * d.r * 2.1) * profile.gravityScale;
+      d.vy = Math.min(260, d.vy + gravity * dt);
+      d.vx += Math.sin(d.wobblePhase) * (14 + d.r * 1.4) * dt;
+      d.vx *= 0.88;
+      if (rand() < 0.025) {
+        d.vy *= 0.62;
+      }
+      const dy = d.vy * dt;
+      d.x += d.vx * dt;
+      d.y += dy;
+      d.trailDist += Math.abs(dy);
+      const trailSpacing = Math.max(12, d.r * 2.4);
+      if (d.r >= 5 && d.trailDist >= trailSpacing && next.length + spawnedTrails.length < maxDrops) {
+        d.trailDist = 0;
+        const beadR = Math.max(MIN_DROP_RADIUS, Math.min(3.1, d.r * 0.26));
+        spawnedTrails.push(
+          createMergeDrop(
+            d.x + (rand() - 0.5) * d.r * 0.6,
+            d.y - d.r * 1.15,
+            beadR,
+            rand
+          )
+        );
+        d.r = Math.max(MIN_DROP_RADIUS, Math.sqrt(Math.max(1, d.r * d.r - beadR * beadR * 0.45)));
+      }
+    } else {
+      d.vx = 0;
+      d.vy = 0;
+    }
+  }
+  for (const trail of spawnedTrails) next.push(trail);
+  const removed = new Uint8Array(next.length);
+  for (let i = 0; i < next.length; i++) {
+    if (removed[i]) continue;
+    let a = next[i];
+    for (let j = i + 1; j < next.length; j++) {
+      if (removed[j]) continue;
+      const b = next[j];
+      const dx = a.x - b.x;
+      const dy = a.y - b.y;
+      const minDist = (a.r + b.r) * 0.88;
+      if (dx * dx + dy * dy <= minDist * minDist) {
+        a = coalesceDrops(a, b);
+        next[i] = a;
+        removed[j] = 1;
+      }
+    }
+  }
+  const alive = [];
+  for (let i = 0; i < next.length; i++) {
+    if (removed[i]) continue;
+    const d = next[i];
+    if (d.y - d.r <= cfg.height + 24 && d.x + d.r >= -24 && d.x - d.r <= cfg.width + 24) {
+      alive.push(d);
+    }
+  }
+  return alive;
+}
+var RaindropMergeEngine = class {
+  doc;
+  canvas = null;
+  ctx = null;
+  sharpCanvas = null;
+  foggyCanvas = null;
+  drops = [];
+  active = false;
+  intensity;
+  fog;
+  reducedMotion;
+  bgSrc = null;
+  bgFit = "cover";
+  bgDim = 0;
+  loadedImg = null;
+  imageLoadToken = 0;
+  rafId = 0;
+  lastTs = 0;
+  width = 1280;
+  height = 720;
+  dpr = 1;
+  onResizeBound;
+  constructor(doc, active, intensity, fog, reducedMotion) {
+    this.doc = doc;
+    this.active = active;
+    this.intensity = intensity;
+    this.fog = fog;
+    this.reducedMotion = reducedMotion;
+    this.onResizeBound = () => this.resize();
+  }
+  start() {
+    if (typeof window === "undefined") return false;
+    if (this.canvas?.isConnected && this.ctx) {
+      this.syncLoop();
+      return true;
+    }
+    this.canvas?.remove();
+    const canvas = this.doc.createElement("canvas");
+    canvas.id = "edgeever-liquid-glass-raindrop-merge";
+    canvas.setAttribute("aria-hidden", "true");
+    canvas.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:0;";
+    const glCanvas = this.doc.getElementById("edgeever-liquid-glass-rain-window");
+    const customBg = this.doc.getElementById("edgeever-liquid-glass-custom-bg");
+    if (glCanvas?.parentElement) {
+      glCanvas.insertAdjacentElement("afterend", canvas);
+    } else if (customBg?.parentElement) {
+      customBg.insertAdjacentElement("afterend", canvas);
+    } else {
+      (this.doc.body ?? this.doc.documentElement).prepend(canvas);
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      canvas.remove();
+      return false;
+    }
+    this.canvas = canvas;
+    this.ctx = ctx;
+    this.resize();
+    this.seedInitialDrops();
+    window.addEventListener("resize", this.onResizeBound, { passive: true });
+    this.lastTs = performance.now();
+    this.renderFrame();
+    this.syncLoop();
+    return true;
+  }
+  update(active, intensity, fog, reducedMotion) {
+    const activated = active && !this.active;
+    this.active = active;
+    this.intensity = intensity;
+    this.fog = fog;
+    this.reducedMotion = reducedMotion;
+    if (!this.ctx || !this.canvas) return;
+    if (!active || intensity === "off") {
+      this.clearCanvas();
+      this.syncLoop();
+      return;
+    }
+    if (activated && this.drops.length === 0) {
+      this.seedInitialDrops();
+    }
+    this.renderFrame();
+    this.syncLoop();
+  }
+  setBackgroundImage(src, fit, dim) {
+    const srcChanged = src !== this.bgSrc;
+    const fitChanged = fit !== this.bgFit;
+    this.bgSrc = src;
+    this.bgFit = fit;
+    this.bgDim = Math.max(0, Math.min(0.65, dim / 100));
+    if (!src) {
+      this.imageLoadToken++;
+      this.loadedImg = null;
+      this.sharpCanvas = null;
+      this.foggyCanvas = null;
+      if (this.active) this.renderFrame();
+      return;
+    }
+    if (!srcChanged && fitChanged && this.loadedImg) {
+      this.rebuildBackdropCaches();
+      if (this.active) this.renderFrame();
+      return;
+    }
+    if (!srcChanged) {
+      if (this.active) this.renderFrame();
+      return;
+    }
+    const token = ++this.imageLoadToken;
+    const img = new Image();
+    if (!src.startsWith("data:")) img.crossOrigin = "anonymous";
+    img.onload = () => {
+      if (token !== this.imageLoadToken) return;
+      this.loadedImg = img;
+      this.rebuildBackdropCaches();
+      if (this.active) this.renderFrame();
+    };
+    img.onerror = () => {
+      if (token !== this.imageLoadToken) return;
+      this.loadedImg = null;
+      this.sharpCanvas = null;
+      this.foggyCanvas = null;
+      if (this.active) this.renderFrame();
+    };
+    img.src = src;
+  }
+  resume() {
+    if (typeof window === "undefined") return;
+    if (!this.canvas || !this.canvas.isConnected) {
+      this.start();
+      return;
+    }
+    this.resize(false);
+    this.syncLoop();
+  }
+  seedInitialDrops() {
+    if (this.intensity === "off") {
+      this.drops = [];
+      return;
+    }
+    const target = Math.min(55, INTENSITY_CONFIG[this.intensity].maxDrops);
+    const list = [];
+    for (let i = 0; i < target; i++) {
+      const r = i % 6 === 0 ? 4.8 + Math.random() * 3 : 1.9 + Math.random() * 2.4;
+      list.push(createMergeDrop(Math.random() * this.width, Math.random() * this.height, r));
+    }
+    this.drops = list;
+  }
+  rebuildBackdropCaches() {
+    if (!this.loadedImg || !this.canvas) return;
+    try {
+      const tw = Math.max(320, Math.min(960, Math.round(this.width)));
+      const th = Math.max(200, Math.round(tw * this.height / Math.max(1, this.width)));
+      const sharp = this.doc.createElement("canvas");
+      sharp.width = tw;
+      sharp.height = th;
+      const sCtx = sharp.getContext("2d");
+      if (!sCtx) return;
+      const iw = this.loadedImg.naturalWidth || this.loadedImg.width || tw;
+      const ih = this.loadedImg.naturalHeight || this.loadedImg.height || th;
+      const scale = this.bgFit === "contain" ? Math.min(tw / iw, th / ih) : Math.max(tw / iw, th / ih);
+      const dw = iw * scale;
+      const dh = ih * scale;
+      const dx = (tw - dw) * 0.5;
+      const dy = (th - dh) * 0.5;
+      sCtx.clearRect(0, 0, tw, th);
+      sCtx.drawImage(this.loadedImg, dx, dy, dw, dh);
+      const foggy = this.doc.createElement("canvas");
+      foggy.width = tw;
+      foggy.height = th;
+      const fCtx = foggy.getContext("2d");
+      if (fCtx) {
+        fCtx.filter = "blur(8px)";
+        fCtx.drawImage(sharp, -12, -12, tw + 24, th + 24);
+        fCtx.filter = "none";
+      }
+      this.sharpCanvas = sharp;
+      this.foggyCanvas = foggy;
+    } catch {
+      this.sharpCanvas = null;
+      this.foggyCanvas = null;
+    }
+  }
+  resize(forceRedraw = true) {
+    if (!this.canvas || !this.ctx) return;
+    const nextW = Math.max(320, window.innerWidth || 1280);
+    const nextH = Math.max(240, window.innerHeight || 720);
+    const nextDpr = Math.min(1.5, window.devicePixelRatio || 1);
+    const changed = this.width !== nextW || this.height !== nextH || this.dpr !== nextDpr;
+    if (!changed) {
+      if (forceRedraw && this.active) this.renderFrame();
+      return;
+    }
+    this.width = nextW;
+    this.height = nextH;
+    this.dpr = nextDpr;
+    this.canvas.width = Math.round(nextW * nextDpr);
+    this.canvas.height = Math.round(nextH * nextDpr);
+    this.ctx.setTransform(nextDpr, 0, 0, nextDpr, 0, 0);
+    if (this.loadedImg) this.rebuildBackdropCaches();
+    if (this.active) this.renderFrame();
+  }
+  isAnimated() {
+    return this.active && this.intensity !== "off" && !this.reducedMotion;
+  }
+  syncLoop() {
+    if (!this.isAnimated()) {
+      if (this.rafId) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = 0;
+      }
+      return;
+    }
+    if (!this.rafId && this.canvas && this.ctx) {
+      this.lastTs = performance.now();
+      this.loop();
+    }
+  }
+  loop() {
+    const tick = (now) => {
+      if (!this.canvas || !this.ctx || !this.isAnimated()) {
+        this.rafId = 0;
+        return;
+      }
+      const dt = Math.min(0.05, Math.max(4e-3, (now - this.lastTs) / 1e3));
+      this.lastTs = now;
+      if (this.doc.visibilityState !== "hidden") {
+        this.drops = stepMergeDrops(this.drops, {
+          dt,
+          width: this.width,
+          height: this.height,
+          intensity: this.intensity
+        });
+        this.renderFrame();
+      }
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+  clearCanvas() {
+    if (!this.ctx || !this.canvas) return;
+    this.ctx.save();
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    this.ctx.restore();
+  }
+  traceDropPath(ctx, d) {
+    const stretch = d.r >= d.stickyThreshold ? 1 + Math.min(0.32, d.vy / 520) : 1.02;
+    const rx = d.r * (1 / Math.sqrt(stretch));
+    const ry = d.r * stretch;
+    ctx.beginPath();
+    ctx.ellipse(d.x, d.y, rx, ry, 0, 0, Math.PI * 2);
+  }
+  renderFrame() {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    this.clearCanvas();
+    if (!this.active || this.intensity === "off") return;
+    const isDark = this.doc.documentElement.classList.contains("dark");
+    const hasBackdrop = Boolean(this.sharpCanvas);
+    if (hasBackdrop && this.foggyCanvas) {
+      ctx.save();
+      ctx.globalAlpha = FOG_ALPHA_MAP[this.fog];
+      ctx.drawImage(this.foggyCanvas, 0, 0, this.width, this.height);
+      ctx.restore();
+    }
+    for (const d of this.drops) {
+      ctx.save();
+      ctx.fillStyle = isDark ? "rgba(0, 0, 0, 0.34)" : "rgba(28, 38, 48, 0.16)";
+      ctx.beginPath();
+      ctx.ellipse(d.x + d.r * 0.1, d.y + d.r * 0.24, d.r * 0.96, d.r * 0.88, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      ctx.save();
+      this.traceDropPath(ctx, d);
+      ctx.clip();
+      if (hasBackdrop && this.sharpCanvas) {
+        const sx = d.x / this.width * this.sharpCanvas.width;
+        const sy = d.y / this.height * this.sharpCanvas.height;
+        const sampleR = Math.max(4, d.r * 1.45);
+        ctx.translate(d.x, d.y);
+        ctx.scale(-1, -1);
+        ctx.drawImage(
+          this.sharpCanvas,
+          sx - sampleR,
+          sy - sampleR,
+          sampleR * 2,
+          sampleR * 2,
+          -d.r * 1.25,
+          -d.r * 1.25,
+          d.r * 2.5,
+          d.r * 2.5
+        );
+        ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        if (this.bgDim > 0) {
+          ctx.fillStyle = `rgba(0, 0, 0, ${(this.bgDim * 0.72).toFixed(2)})`;
+          ctx.fillRect(d.x - d.r * 2, d.y - d.r * 2, d.r * 4, d.r * 4);
+        }
+      } else {
+        const bodyGrad = ctx.createRadialGradient(
+          d.x - d.r * 0.3,
+          d.y - d.r * 0.34,
+          d.r * 0.1,
+          d.x,
+          d.y,
+          d.r * 1.15
+        );
+        if (isDark) {
+          bodyGrad.addColorStop(0, "rgba(255, 255, 255, 0.24)");
+          bodyGrad.addColorStop(0.55, "rgba(210, 224, 238, 0.08)");
+          bodyGrad.addColorStop(1, "rgba(8, 12, 18, 0.36)");
+        } else {
+          bodyGrad.addColorStop(0, "rgba(255, 255, 255, 0.72)");
+          bodyGrad.addColorStop(0.58, "rgba(215, 226, 236, 0.14)");
+          bodyGrad.addColorStop(1, "rgba(42, 56, 70, 0.26)");
+        }
+        ctx.fillStyle = bodyGrad;
+        ctx.fillRect(d.x - d.r * 2, d.y - d.r * 2, d.r * 4, d.r * 4);
+      }
+      const caustic = ctx.createRadialGradient(
+        d.x + d.r * 0.14,
+        d.y + d.r * 0.45,
+        0,
+        d.x + d.r * 0.14,
+        d.y + d.r * 0.45,
+        d.r * 0.75
+      );
+      caustic.addColorStop(0, isDark ? "rgba(240, 248, 255, 0.36)" : "rgba(255, 255, 255, 0.62)");
+      caustic.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = caustic;
+      ctx.fillRect(d.x - d.r * 2, d.y - d.r * 2, d.r * 4, d.r * 4);
+      ctx.restore();
+      ctx.save();
+      this.traceDropPath(ctx, d);
+      ctx.strokeStyle = isDark ? "rgba(255, 255, 255, 0.22)" : "rgba(255, 255, 255, 0.68)";
+      ctx.lineWidth = Math.max(0.6, Math.min(1.2, d.r * 0.12));
+      ctx.stroke();
+      ctx.fillStyle = "rgba(255, 255, 255, 0.90)";
+      ctx.beginPath();
+      ctx.ellipse(d.x - d.r * 0.3, d.y - d.r * 0.32, d.r * 0.24, d.r * 0.14, -0.65, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+  dispose() {
+    this.imageLoadToken++;
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("resize", this.onResizeBound);
+    }
+    this.drops = [];
+    this.loadedImg = null;
+    this.sharpCanvas = null;
+    this.foggyCanvas = null;
+    this.ctx = null;
+    this.canvas?.remove();
+    this.canvas = null;
+  }
+};
+
 // src/scan-effect.ts
 var smoothstep = (v, a, b) => {
   const x = Math.min(1, Math.max(0, (v - a) / (b - a)));
@@ -2780,7 +3267,7 @@ async function loadSettings(context) {
   return {
     surfaceMode: surfaceMode === "clear" || surfaceMode === "frosted" ? surfaceMode : DEFAULT_SETTINGS.surfaceMode,
     refractionStrength: refractionStrength === "subtle" || refractionStrength === "balanced" || refractionStrength === "pronounced" ? refractionStrength : DEFAULT_SETTINGS.refractionStrength,
-    weatherMode: weatherMode === "rain" || weatherMode === "snow" || weatherMode === "dry" ? weatherMode : DEFAULT_SETTINGS.weatherMode,
+    weatherMode: weatherMode === "rain" || weatherMode === "snow" || weatherMode === "merge" || weatherMode === "dry" ? weatherMode : DEFAULT_SETTINGS.weatherMode,
     rainIntensity: rainIntensity === "off" || rainIntensity === "light" || rainIntensity === "medium" || rainIntensity === "heavy" ? rainIntensity : DEFAULT_SETTINGS.rainIntensity,
     glassClarity: resolvedClarity,
     glassOpacity: resolvedOpacity,
@@ -2805,15 +3292,25 @@ var plugin = {
     const bgLayer = new CustomBackgroundLayer(document, customBg);
     bgLayer.start();
     const scanCtrl = new OpticalScanController(document, settings.opticalScan, env.reducedMotion);
+    const glWeatherMode = settings.weatherMode === "merge" ? "dry" : settings.weatherMode;
     const rainWindow = new RainWindowGL(
       document,
-      settings.weatherMode,
+      glWeatherMode,
       settings.rainIntensity,
       settings.windowFog,
       env.reducedMotion
     );
     rainWindow.start();
     rainWindow.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+    const mergeEngine = new RaindropMergeEngine(
+      document,
+      settings.weatherMode === "merge",
+      settings.rainIntensity,
+      settings.windowFog,
+      env.reducedMotion
+    );
+    mergeEngine.start();
+    mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
     const enhancer = new EdgeEverGlassEnhancer(document, settings, env, (overlayEl) => {
       if (settings.opticalScan) scanCtrl.triggerOnElement(overlayEl);
     });
@@ -2859,13 +3356,16 @@ var plugin = {
     };
     const applyAll = () => {
       bgLayer.update(customBg);
+      const isMerge = settings.weatherMode === "merge";
       rainWindow.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
       rainWindow.update(
-        settings.weatherMode,
+        isMerge ? "dry" : settings.weatherMode,
         settings.rainIntensity,
         settings.windowFog,
         env.reducedMotion
       );
+      mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+      mergeEngine.update(isMerge, settings.rainIntensity, settings.windowFog, env.reducedMotion);
       enhancer.update(settings, env);
       scanCtrl.update(settings.opticalScan, env.reducedMotion);
       notifyOpacity();
@@ -2875,6 +3375,7 @@ var plugin = {
       customBg = next;
       bgLayer.update(customBg);
       rainWindow.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+      mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
       notifyOpacity();
     };
     let settingsLoadSeq = 0;
@@ -2945,6 +3446,7 @@ var plugin = {
         bgLayer.reassert();
         enhancer.reassert();
         rainWindow.resume();
+        mergeEngine.resume();
         if (forceDesktopMaterial) {
           const html = document.documentElement;
           const shouldHaveNativeTransparent = Boolean(settings.desktopWindowMaterial && !env.reducedTransparency) && html.getAttribute("data-ee-lg-desktop-shell") !== "true";
@@ -3052,14 +3554,15 @@ var plugin = {
     });
     const disposeToggleWeatherCmd = context.commands.register({
       id: "cycle-weather-mode",
-      title: "\u5207\u6362\u5929\u6C14\u7279\u6548\uFF083D \u666F\u6DF1\u96EA\u666F / \u771F\u5B9E\u96E8\u7A97 / \u5E72\u71E5\u73BB\u7483\uFF09",
+      title: "\u5207\u6362\u5929\u6C14\u7279\u6548\uFF083D \u96EA\u666F / \u771F\u5B9E\u96E8\u7A97 / \u6C34\u73E0\u878D\u5408 / \u5E72\u71E5\u73BB\u7483\uFF09",
       run: async () => {
-        const order = ["snow", "rain", "dry"];
+        const order = ["snow", "rain", "merge", "dry"];
         const next = order[(order.indexOf(settings.weatherMode) + 1) % order.length];
         await patchSettings({ weatherMode: next });
         const labels = {
           snow: "\u5DF2\u5207\u6362\u4E3A 3D \u666F\u6DF1\u96EA\u666F\u6A21\u5F0F",
-          rain: "\u5DF2\u5207\u6362\u4E3A\u771F\u5B9E\u96E8\u7A97\u6A21\u5F0F",
+          rain: "\u5DF2\u5207\u6362\u4E3A\u771F\u5B9E\u96E8\u7A97\u6A21\u5F0F\uFF08WebGL\uFF09",
+          merge: "\u5DF2\u5207\u6362\u4E3A\u6C34\u73E0\u878D\u5408\u6A21\u5F0F\uFF08rainyday \u98CE\u683C\uFF09",
           dry: "\u5DF2\u5207\u6362\u4E3A\u5E72\u71E5\u6E05\u900F\u73BB\u7483\u6A21\u5F0F"
         };
         context.ui.showNotice(labels[next]);
@@ -3124,6 +3627,7 @@ var plugin = {
       scanCtrl.dispose();
       enhancer.dispose();
       rainWindow.dispose();
+      mergeEngine.dispose();
       bgLayer.dispose();
       if (desktopMaterialApplied && desktopMaterialApplied !== "none" && context.ui.window) {
         void context.ui.window.setMaterial({ material: "none", transparentBackground: false }).catch(() => void 0);

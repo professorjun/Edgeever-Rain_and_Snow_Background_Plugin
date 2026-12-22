@@ -199,7 +199,11 @@ export class EdgeEverGlassEnhancer {
           if (id.startsWith("edgeever-liquid-glass-") || id.startsWith("ee-lg-desktop-")) {
             return false;
           }
-          if (target.closest("#ee-lg-desktop-titlebar, #ee-lg-desktop-toast-host, #edgeever-liquid-glass-scan")) {
+          if (
+            target.closest(
+              "#edgeever-liquid-glass-scan, #edgeever-liquid-glass-raindrop-merge, #edgeever-liquid-glass-rain-window, #edgeever-liquid-glass-custom-bg",
+            )
+          ) {
             return false;
           }
           return true;

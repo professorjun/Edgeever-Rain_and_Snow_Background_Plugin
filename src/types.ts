@@ -1,6 +1,6 @@
 export type SurfaceMode = "clear" | "frosted";
 export type RefractionStrength = "subtle" | "balanced" | "pronounced";
-export type WeatherMode = "rain" | "snow" | "dry";
+export type WeatherMode = "rain" | "snow" | "merge" | "dry";
 export type RainIntensity = "off" | "light" | "medium" | "heavy";
 export type GlassClarity = "ultra-clear" | "crystal" | "balanced";
 export type WindowFog = "low" | "medium" | "high";

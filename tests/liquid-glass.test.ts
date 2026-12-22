@@ -140,7 +140,7 @@ describe("EdgeEver Plugin API v2 manifest & pure achromatic glass styles contrac
     expect(manifest.apiVersion).toBe("2");
     expect(manifest.settingsUi).toBe("host");
     expect(manifest.entry).toBe("./main.js");
-    expect(manifest.version).toBe("3.5.0");
+    expect(manifest.version).toBe("3.6.0");
     expect(manifest.author).toBe("LWY");
 
     const allowedPermissions = new Set([

@@ -1,4 +1,4 @@
-# EdgeEver 液态玻璃外观插件（v3.5）
+# EdgeEver 液态玻璃外观插件（v3.6）
 
 严格遵循 [EdgeEver 官方插件开发规范](https://github.com/tianma-if/edgeever/blob/main/docs/plugin-development.zh-CN.md) 与 [StyleKit「液态玻璃（liquid-glass）」光学规范](https://www.stylekit.top/api/design/liquid-glass/design.md?locale=zh) 的纯净无色玻璃质感，支持在 EdgeEver 插件市场直接填入 GitHub 链接一键下载运行。
 
@@ -7,9 +7,10 @@
 - **零假背景 + 专属「导入背景图片」窗口（[src/background-dialog.ts](src/background-dialog.ts) / [src/background-manager.ts](src/background-manager.ts)）**
   - 默认无任何内置假窗景，浅色为纯净冷灰素底（`#F2F4F7`），深色为纯净沉静素底（`#121519`）。
   - 支持在命令面板执行「导入 / 管理背景图片」或在光学工坊点击入口，上传/拖拽本地图片（自动压缩并持久化）或粘贴图片 URL，自由调节填充方式（铺满/适应）、背景压暗（`0%–65%`）并支持一键清除恢复素底。
-- **透明 WebGL 天气层（[src/rain-glass-gl.ts](src/rain-glass-gl.ts)）**
-  - **3D 景深雪景（默认）**：单 draw call 驱动 2,800 颗带景深虚化、风场漂移与前景散景的透明雪花，自然飘落在素底或自定义背景图之上。
-  - **真实雨窗**：导入支持像素读取的背景图时，按多层水滴曲面法线真实折射该背景并实时擦亮凝雾；无背景图或无 CORS 图时自动切换为透明水珠高光轮廓。
+- **四种天气特效一键切换（[src/rain-glass-gl.ts](src/rain-glass-gl.ts) / [src/raindrop-merge-engine.ts](src/raindrop-merge-engine.ts)）**
+  - **3D 景深雪景（默认）**：WebGL 单 draw call 驱动 2,800 颗带景深虚化、风场漂移与前景散景的透明雪花。
+  - **真实雨窗（WebGL）**：预乘 alpha 透明折射，有导入图时真实凸透镜折射并擦亮凝雾。
+  - **水珠融合（rainyday 风格，原创 MIT Canvas 2D）**：离散水珠随机凝结、重力抖动滑落、**两两碰撞按面积守恒融合成大水珠并加速流下**、留拖尾细珠，并对导入背景图做倒置凸透镜折射。
   - **干燥玻璃**：清空画布并暂停渲染循环，零额外开销。
 - **纯净无色透明玻璃三栏架构 + 0%–85% 透明度滑条（[src/styles.css](src/styles.css)）**
   - 三栏支持 0%（严格全透明、`0px` 模糊）到 85% 连续透明度微调，同时加深侧栏与笔记列表字色确保高对比清晰易读；滑条仅置于光学工坊与插件设置页，工作区零常驻悬浮条。

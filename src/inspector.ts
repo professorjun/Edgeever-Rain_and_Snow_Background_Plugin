@@ -40,6 +40,7 @@ const TABS = [
 const WEATHER_OPTIONS: Array<{ value: WeatherMode; label: string }> = [
   { value: "snow", label: "3D 景深雪景" },
   { value: "rain", label: "真实雨窗" },
+  { value: "merge", label: "水珠融合" },
   { value: "dry", label: "干燥玻璃" },
 ];
 
@@ -212,7 +213,9 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
         ? "WebGL 3D 雪景"
         : current.weatherMode === "rain"
           ? "WebGL 真实雨窗"
-          : "干燥清透玻璃";
+          : current.weatherMode === "merge"
+            ? "Canvas 2D 水珠融合"
+            : "干燥清透玻璃";
     const engineLabel =
       live.engine === "svg"
         ? `${weatherTag} + SVG 折射`
