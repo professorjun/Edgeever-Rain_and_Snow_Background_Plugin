@@ -1,6 +1,6 @@
 {
-  "version": "3.7.0",
-  "manifestJson": "6cc9496fdfc5787a9698987dfccf54a6c84bda80b92489e0e6309b8423654e37",
-  "mainJs": "f977ae84e18479d32a48244f7e37f03b57c76a5e5a514c9f083de00c44cdf0a9",
+  "version": "3.7.1",
+  "manifestJson": "defdee2228508d008b76cb86e9bf2d0a4ce416379bafcafe398e39107a4a77cd",
+  "mainJs": "d0797cf3dbf6e1f51707fc1476f0caf9950bc626959374fb2e78445bc5008176",
   "stylesCss": "7152aa5cfaba37e2e23a6edc6cf54b91f1ee473034277d1e7a3c4c06d2575075"
 }

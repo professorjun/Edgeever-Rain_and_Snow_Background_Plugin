@@ -30,7 +30,8 @@ async function run() {
     throw new Error("manifest.json does not satisfy EdgeEver Plugin API v2 contract.");
   }
 
-  // Bundle single-file zero-dependency ESM plugin entry (with MIT notice banner)
+  // Bundle single-file zero-dependency ESM plugin entry (with inline CSS fallback for raw Manifest installs)
+  const stylesCssSource = await readFile(path.join(rootDir, "src", "styles.css"), "utf8");
   await build({
     entryPoints: [path.join(rootDir, "src", "index.ts")],
     outfile: path.join(distDir, "main.js"),
@@ -40,6 +41,9 @@ async function run() {
     target: ["es2022"],
     minify: false,
     legalComments: "inline",
+    define: {
+      __EE_LG_INLINE_CSS__: JSON.stringify(stylesCssSource),
+    },
     banner: {
       js: [
         "/*",

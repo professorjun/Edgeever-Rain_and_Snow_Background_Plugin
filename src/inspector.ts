@@ -78,7 +78,7 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
         <div>
           <h2 class="ee-lg-inspector__title">液态玻璃 · 雨雪窗光学工坊</h2>
           <p class="ee-lg-inspector__subtitle">
-            一键切换原生 WebGL「真实雨窗 / 3D 景深雪景 / 干燥玻璃」，并用 0% 全透明滑条实时微调玻璃质感。
+            一键切换「3D 景深雪景 / 真实雨窗 / 水珠融合 / 干燥玻璃」，并用 0% 全透明滑条实时微调玻璃质感。
           </p>
         </div>
         <div class="ee-lg-inspector__badges" data-role="badges"></div>

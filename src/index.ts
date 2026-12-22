@@ -36,8 +36,35 @@ import {
   type WindowFog,
 } from "./types";
 
+declare const __EE_LG_INLINE_CSS__: string | undefined;
+
+const PLUGIN_ID = "com.stylekit.edgeever.liquid-glass";
 const INSPECTOR_PANEL_ID = "liquid-glass-inspector";
 const BACKGROUND_PANEL_ID = "liquid-glass-background";
+const FALLBACK_STYLE_ID = "ee-lg-inline-styles";
+
+/**
+ * Fallback stylesheet injector for raw Manifest installs where the host skips
+ * styles.css because raw.githubusercontent.com serves Content-Type: text/plain.
+ */
+function ensureFallbackStyles(pluginId: string): HTMLStyleElement | null {
+  if (typeof document === "undefined") return null;
+  const hostStyle = document.querySelector(`style[data-edgeever-plugin-style="${pluginId}"]`);
+  if (hostStyle) return null;
+  const css = typeof __EE_LG_INLINE_CSS__ === "string" ? __EE_LG_INLINE_CSS__ : "";
+  if (!css) return null;
+  let styleEl = document.getElementById(FALLBACK_STYLE_ID) as HTMLStyleElement | null;
+  if (!styleEl) {
+    styleEl = document.createElement("style");
+    styleEl.id = FALLBACK_STYLE_ID;
+    styleEl.dataset.eeLgFallbackStyle = "true";
+    (document.head ?? document.documentElement).appendChild(styleEl);
+  }
+  if (styleEl.textContent !== css) {
+    styleEl.textContent = css;
+  }
+  return styleEl;
+}
 
 async function loadSettings(context: PluginContext): Promise<LiquidGlassSettings> {
   const [
@@ -127,6 +154,8 @@ const plugin: EdgeEverPlugin = {
       activeDispose();
       activeDispose = null;
     }
+
+    const fallbackStyleEl = ensureFallbackStyles(PLUGIN_ID);
 
     let [settings, customBg] = await Promise.all([
       loadSettings(context),
@@ -516,6 +545,7 @@ const plugin: EdgeEverPlugin = {
       rainWindow.dispose();
       mergeEngine.dispose();
       bgLayer.dispose();
+      fallbackStyleEl?.remove();
       if (desktopMaterialApplied && desktopMaterialApplied !== "none" && context.ui.window) {
         void context.ui.window
           .setMaterial({ material: "none", transparentBackground: false })
