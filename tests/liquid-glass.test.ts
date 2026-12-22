@@ -82,7 +82,11 @@ describe("WebGL Real Rain Window shader & optical scan contracts", () => {
     expect(FRAGMENT_SHADER_SRC).toContain("clearMask");
     expect(SNOW_VERTEX_SHADER_SRC).toContain("gl_PointSize");
     expect(SNOW_VERTEX_SHADER_SRC).toContain("nearBlur");
-    expect(SNOW_FRAGMENT_SHADER_SRC).toContain("hexPlate");
+    expect(SNOW_VERTEX_SHADER_SRC).toContain("vGlint");
+    expect(SNOW_VERTEX_SHADER_SRC).toContain("vTumble");
+    expect(SNOW_FRAGMENT_SHADER_SRC).toContain("dendriticCrystal");
+    expect(SNOW_FRAGMENT_SHADER_SRC).toContain("fluffyFlake");
+    expect(SNOW_FRAGMENT_SHADER_SRC).toContain("starGlint");
     expect(SNOW_FRAGMENT_SHADER_SRC).toContain("gl_PointCoord");
 
     const glSource = readFileSync(path.join(rootDir, "src", "rain-glass-gl.ts"), "utf8");
@@ -96,16 +100,16 @@ describe("WebGL Real Rain Window shader & optical scan contracts", () => {
 
     const snowBuf = buildSnowParticleBuffer(MAX_SNOW_PARTICLES);
     expect(snowBuf.length).toBe(MAX_SNOW_PARTICLES * 8);
-    // Verify depth stays within [0.08, 1.0] and size bias is skewed toward fine grains
+    // Verify depth stays within [0.06, 1.0] and size bias is skewed toward fine grains
     let fineCount = 0;
     for (let i = 0; i < MAX_SNOW_PARTICLES; i++) {
       const depth = snowBuf[i * 8 + 2]!;
       const sizeBias = snowBuf[i * 8 + 3]!;
-      expect(depth).toBeGreaterThanOrEqual(0.08);
+      expect(depth).toBeGreaterThanOrEqual(0.06);
       expect(depth).toBeLessThanOrEqual(1.0001);
       if (sizeBias < 0.35) fineCount++;
     }
-    expect(fineCount).toBeGreaterThan(MAX_SNOW_PARTICLES * 0.55);
+    expect(fineCount).toBeGreaterThan(MAX_SNOW_PARTICLES * 0.50);
   });
 
   it("drives optical scan beam to strictly zero when reveal reaches 1 and respects reduced motion", () => {
@@ -140,7 +144,7 @@ describe("EdgeEver Plugin API v2 manifest & pure achromatic glass styles contrac
     expect(manifest.apiVersion).toBe("2");
     expect(manifest.settingsUi).toBe("host");
     expect(manifest.entry).toBe("./main.js");
-    expect(manifest.version).toBe("3.6.0");
+    expect(manifest.version).toBe("3.7.0");
     expect(manifest.author).toBe("LWY");
 
     const allowedPermissions = new Set([

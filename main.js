@@ -1832,55 +1832,75 @@ vec2 DropLayer(vec2 uv, float t) {
   vec3 n = N13(id.x * 35.2 + id.y * 2376.1);
   vec2 st = fract(uv * grid) - vec2(0.5, 0.0);
 
+  // Subtle horizontal meander so water slides organically down glass
   float x = n.x - 0.5;
-  float y = UV.y * 20.0;
-  float wiggle = sin(y + sin(y));
-  x += wiggle * (0.5 - abs(x)) * (n.z - 0.5);
+  float y = UV.y * 19.0 + n.y * 6.2831;
+  float wiggle = sin(y + sin(y * 1.15) * 0.85);
+  x += wiggle * (0.5 - abs(x)) * (n.z - 0.5) * 1.05;
   x *= 0.72;
 
-  float ti = fract(t + n.z);
-  y = (Saw(0.85, ti) - 0.5) * 0.9 + 0.5;
+  // Non-uniform fall cadence: droplets hesitate, accelerate, then shed
+  float ti = fract(t * (0.85 + n.y * 0.35) + n.z);
+  y = (Saw(0.84, ti) - 0.5) * 0.90 + 0.5;
   vec2 p = vec2(x, y);
 
-  float d = length((st - p) * a.yx);
-  float mainDrop = smoothstep(0.42, 0.0, d);
+  // Teardrop gravity profile: smooth rounded convex dome with plump lower belly
+  vec2 dp = (st - p) * a.yx;
+  float crownTaper = 1.0 + clamp(dp.y, -0.35, 0.35) * 0.28;
+  float d = length(vec2(dp.x * crownTaper, dp.y * 0.94));
+  float mainDrop = smoothstep(0.46, 0.04, d);
 
+  // Soft wet wipe trail directly behind the falling drop
   float r = sqrt(smoothstep(1.0, y, st.y));
   float cd = abs(st.x - x);
-  float trail = smoothstep(0.23 * r, 0.15 * r * r, cd);
-  float trailFront = smoothstep(-0.02, 0.02, st.y - y);
+  float trail = smoothstep(0.22 * r, 0.08 * r * r, cd);
+  float trailFront = smoothstep(-0.02, 0.03, st.y - y);
   trail *= trailFront * r * r;
 
-  y = UV.y;
-  float trail2 = smoothstep(0.2 * r, 0.0, cd);
-  float droplets = max(0.0, (sin(y * (1.0 - y) * 120.0) - st.y)) * trail2 * trailFront * n.z;
-  y = fract(y * 10.0) + (st.y - 0.5);
-  float dd = length(st - vec2(x, y));
-  droplets = smoothstep(0.32, 0.0, dd);
+  // Residual micro-beads smoothly pinned along the wake
+  float by = UV.y;
+  float trail2 = smoothstep(0.18 * r, 0.0, cd);
+  float wakeGate = smoothstep(0.0, 0.45, max(0.0, (sin(by * (1.0 - by) * 95.0 + n.x * 12.0) - st.y)) * trail2 * trailFront * n.z);
+  float localY = fract(by * 10.5) + (st.y - 0.5);
+  float dd = length((st - vec2(x, localY)) * vec2(1.0, 1.18));
+  float droplets = smoothstep(0.32, 0.03, dd) * (0.35 + 0.65 * wakeGate);
 
-  float m = mainDrop + droplets * r * trailFront;
+  float m = max(mainDrop, droplets * r * trailFront * 0.78);
   return vec2(m, trail);
 }
 
 float StaticDrops(vec2 uv, float t) {
-  uv *= 34.0;
+  uv *= 28.0;
   vec2 id = floor(uv);
   uv = fract(uv) - 0.5;
   vec3 n = N13(id.x * 107.45 + id.y * 3543.654);
+  vec2 p = (n.xy - 0.5) * 0.66;
+  float d = length((uv - p) * vec2(1.0, 1.06));
+  float fade = Saw(0.04, fract(t + n.z));
+  float sizeBias = 0.28 + 0.14 * fract(n.x * 17.3);
+  return smoothstep(sizeBias, 0.02, d) * (0.45 + 0.55 * fract(n.z * 10.0)) * fade;
+}
+
+float MicroDrops(vec2 uv, float t) {
+  uv *= 60.0;
+  vec2 id = floor(uv);
+  uv = fract(uv) - 0.5;
+  vec3 n = N13(id.x * 213.7 + id.y * 1987.3);
   vec2 p = (n.xy - 0.5) * 0.72;
   float d = length(uv - p);
-  float fade = Saw(0.025, fract(t + n.z));
-  float c = smoothstep(0.32, 0.0, d) * fract(n.z * 10.0) * fade;
-  return c;
+  float twinkle = 0.70 + 0.30 * sin(t * 0.5 + n.z * 6.2831);
+  float exist = smoothstep(0.58, 0.94, n.z);
+  return smoothstep(0.30, 0.04, d) * exist * twinkle;
 }
 
 vec2 RainField(vec2 uv, float t, float rainAmount) {
-  float s = StaticDrops(uv, t * 0.18) * smoothstep(-0.2, 0.9, rainAmount);
-  vec2 layer1 = DropLayer(uv * 1.12, t * 0.24) * smoothstep(0.15, 0.85, rainAmount);
-  vec2 layer2 = DropLayer(uv * 1.78 + vec2(3.7, 1.9), t * 0.20) * smoothstep(0.35, 1.0, rainAmount);
+  float micro = MicroDrops(uv, t * 0.14) * 0.18 * smoothstep(0.08, 0.85, rainAmount);
+  float s = StaticDrops(uv, t * 0.18) * 0.82 * smoothstep(-0.15, 0.88, rainAmount);
+  vec2 layer1 = DropLayer(uv * 1.12, t * 0.24) * smoothstep(0.10, 0.82, rainAmount);
+  vec2 layer2 = DropLayer(uv * 1.72 + vec2(3.7, 1.9), t * 0.20) * smoothstep(0.30, 0.98, rainAmount);
 
-  float c = s + layer1.x + layer2.x;
-  c = smoothstep(0.28, 1.0, c);
+  // Smooth max-blend avoids noisy jagged puddles while keeping domes plump & rounded
+  float c = max(max(layer1.x, layer2.x), max(s, micro));
   float trail = max(layer1.y, layer2.y);
   return vec2(c, trail);
 }
@@ -1893,29 +1913,40 @@ void main() {
 
   vec2 aspectUv = (gl_FragCoord.xy - 0.5 * uResolution) / min(uResolution.x, uResolution.y);
   vec2 texUv = vec2(vUv.x, 1.0 - vUv.y);
-  vec2 parallax = (uPointer - 0.5) * 0.010;
+  vec2 parallax = (uPointer - 0.5) * 0.012;
   vec2 baseUv = clamp(texUv + parallax, 0.004, 0.996);
 
+  // Wider central-difference kernel gives smooth spherical dome normals instead of 1px wireframe edges
   vec2 c = RainField(aspectUv, uTime, uRainAmount);
-  vec2 eps = vec2(0.0014, 0.0);
-  float cx = RainField(aspectUv + eps.xy, uTime, uRainAmount).x;
-  float cy = RainField(aspectUv + eps.yx, uTime, uRainAmount).x;
-  vec2 normal = vec2(cx - c.x, cy - c.x);
+  float e = 0.0026;
+  float cxp = RainField(aspectUv + vec2(e, 0.0), uTime, uRainAmount).x;
+  float cxm = RainField(aspectUv - vec2(e, 0.0), uTime, uRainAmount).x;
+  float cyp = RainField(aspectUv + vec2(0.0, e), uTime, uRainAmount).x;
+  float cym = RainField(aspectUv - vec2(0.0, e), uTime, uRainAmount).x;
+  vec2 normal = vec2(cxp - cxm, cyp - cym) * 0.55;
   float edgeMag = length(normal);
 
-  vec3 N3 = normalize(vec3(normal * 7.5, 1.0));
-  vec3 lightTop = normalize(vec3(-0.42, 0.72, 0.56));
-  vec3 lightBottom = normalize(vec3(0.28, -0.78, 0.55));
-  float dropMask = smoothstep(0.04, 0.28, c.x);
-  float specTop = pow(max(dot(N3, lightTop), 0.0), 26.0) * dropMask;
-  float causticBottom = pow(max(dot(N3, lightBottom), 0.0), 10.0) * dropMask;
-  float rimEdge = smoothstep(0.06, 0.30, edgeMag) * dropMask;
-  float undersideShade = smoothstep(0.02, 0.16, -normal.y) * dropMask;
+  vec3 N3 = normalize(vec3(normal * 5.2, 1.0));
+  vec3 viewDir = vec3(0.0, 0.0, 1.0);
+  vec2 lightShift = (uPointer - 0.5) * 0.25;
+  vec3 keyLight = normalize(vec3(-0.42 + lightShift.x, 0.72 - lightShift.y, 0.56));
+  vec3 fillLight = normalize(vec3(0.36, 0.34, 0.87));
+  vec3 bottomCaustic = normalize(vec3(0.18, -0.78, 0.59));
 
-  // Mode A: User imported an image -> refract that real image through convex droplets & wipe mist
+  float dropMask = smoothstep(0.06, 0.38, c.x);
+  float domeBody = smoothstep(0.10, 0.82, c.x);
+  float specKey = pow(max(dot(N3, keyLight), 0.0), 28.0) * dropMask;
+  float specBroad = pow(max(dot(N3, fillLight), 0.0), 6.0) * dropMask * 0.42;
+  float causticGlow = pow(max(dot(N3, bottomCaustic), 0.0), 5.5) * dropMask;
+  float fresnel = pow(1.0 - max(dot(N3, viewDir), 0.0), 2.2) * dropMask;
+  float rimEdge = smoothstep(0.04, 0.34, edgeMag) * dropMask;
+  float undersideShade = smoothstep(0.02, 0.24, -normal.y) * dropMask;
+  float trailGloss = smoothstep(0.20, 0.90, c.y) * (1.0 - dropMask);
+
+  // Mode A: User imported an image -> vivid convex lens refraction, prism dispersion & clear wet trails
   if (uHasImage > 0.5) {
-    vec2 refractedUv = clamp(baseUv + normal * 0.28, 0.003, 0.997);
-    vec2 disp = normal * 0.016 * smoothstep(0.03, 0.22, edgeMag);
+    vec2 refractedUv = clamp(baseUv + normal * 0.46, 0.003, 0.997);
+    vec2 disp = normal * 0.020 * smoothstep(0.02, 0.22, edgeMag);
     vec4 sharpCenter = texture2D(uTexSharp, refractedUv);
     vec3 refractedSharp = vec3(
       texture2D(uTexSharp, clamp(refractedUv + disp, 0.003, 0.997)).r,
@@ -1924,36 +1955,55 @@ void main() {
     );
     vec4 fogSample = texture2D(uTexFoggy, baseUv);
     float imgAlpha = max(sharpCenter.a, fogSample.a);
-    float clearMask = clamp(max(c.y * 0.92, smoothstep(0.03, 0.25, c.x)), 0.0, 1.0);
+    float clearMask = clamp(max(c.y * 0.96, smoothstep(0.04, 0.30, c.x)), 0.0, 1.0);
     vec3 col = mix(refractedSharp, fogSample.rgb, uFogAmount * (1.0 - clearMask));
     col *= (1.0 - uDim);
+    // Volumetric water lens shading + warm lower caustic + crisp rounded key highlight
     col *= 1.0 - undersideShade * mix(0.14, 0.26, uDark);
-    col += vec3(0.95, 0.97, 0.99) * specTop * mix(0.55, 0.78, uDark);
-    col += vec3(0.92, 0.95, 0.98) * causticBottom * mix(0.16, 0.28, uDark);
-    col += vec3(0.96, 0.98, 1.0) * rimEdge * mix(0.14, 0.22, uDark);
-    // Preserve transparency in letterboxed areas (contain mode) so desktop transparency shines through
-    float beadAlpha = clamp(specTop * 0.85 + causticBottom * 0.35 + rimEdge * 0.28 + undersideShade * 0.32, 0.0, 0.82);
+    col += vec3(0.94, 0.97, 1.0) * causticGlow * mix(0.26, 0.44, uDark);
+    col += vec3(0.88, 0.94, 1.0) * (fresnel * 0.18 + rimEdge * 0.12);
+    col += vec3(0.99, 0.995, 1.0) * (specKey * mix(0.82, 1.02, uDark) + specBroad * 0.32);
+
+    float beadAlpha = clamp(
+      domeBody * 0.14 + specKey * 0.85 + causticGlow * 0.40 + fresnel * 0.22 + undersideShade * 0.24,
+      0.0,
+      0.86
+    );
     float outAlpha = max(imgAlpha, beadAlpha);
     vec3 outCol = clamp(col, 0.0, 1.0);
     gl_FragColor = vec4(outCol * outAlpha, outAlpha);
     return;
   }
 
-  // Mode B: No custom image (or non-CORS image) -> transparent optical water beads over clean surface
-  float trailSheen = smoothstep(0.18, 0.88, c.y) * (1.0 - dropMask) * 0.10;
-  float highlight = specTop * mix(0.85, 0.95, uDark) + causticBottom * 0.35 + rimEdge * 0.28;
-  float shade = undersideShade * mix(0.32, 0.45, uDark);
-  float alpha = clamp(highlight + shade + trailSheen, 0.0, 0.82);
-  vec3 tint = highlight >= shade
-    ? vec3(0.97, 0.98, 1.0)
-    : mix(vec3(0.28, 0.34, 0.40), vec3(0.02, 0.04, 0.06), uDark);
+  // Mode B: No custom image -> plump glossy glass droplets with ZERO dirty gray streaks on light glass
+  float lightBody = domeBody * mix(0.14, 0.10, uDark);
+  float highlight =
+    specKey * mix(0.95, 1.02, uDark) +
+    specBroad * mix(0.30, 0.38, uDark) +
+    causticGlow * mix(0.36, 0.44, uDark) +
+    fresnel * mix(0.18, 0.22, uDark);
+  float shade = undersideShade * mix(0.46, 0.38, uDark) + rimEdge * mix(0.20, 0.10, uDark);
+  // Subtle glossy sheen only on dark glass; keep light glass spotless (no gray vertical smears!)
+  float trailSheen = trailGloss * uDark * 0.055;
+  float alpha = clamp(lightBody + highlight + shade + trailSheen, 0.0, 0.88);
+
+  vec3 darkOut = mix(
+    vec3(0.04, 0.08, 0.14),
+    vec3(0.94, 0.97, 1.0),
+    clamp((highlight + trailSheen * 2.0) / max(highlight + shade + trailSheen * 2.0 + 0.001, 0.001), 0.0, 1.0)
+  );
+  // Light glass: deeper cool-blue lower meniscus shade + crisp pure-white top specular so drops pop on white
+  float lightLit = clamp((specKey * 1.65 + causticGlow * 0.85 + specBroad * 0.55) / max(highlight + shade + 0.001, 0.001), 0.0, 1.0);
+  vec3 lightMeniscus = mix(vec3(0.18, 0.33, 0.52), vec3(0.42, 0.58, 0.78), fresnel);
+  vec3 lightLens = mix(lightMeniscus, vec3(1.0, 1.0, 1.0), lightLit);
+  vec3 tint = mix(lightLens, darkOut, uDark);
   gl_FragColor = vec4(tint * alpha, alpha);
 }
 `;
 var SNOW_VERTEX_SHADER_SRC = `
 precision highp float;
 
-attribute vec4 aSeed0; // x0, y0, depth (0.08=near .. 1.0=far), sizeBias
+attribute vec4 aSeed0; // x0, y0, depth (0.06=near .. 1.0=far), sizeBias
 attribute vec4 aSeed1; // fallSpeed, driftFreq, phase, spinSpeed
 
 uniform float uTime;
@@ -1967,36 +2017,67 @@ varying float vAlpha;
 varying float vAngle;
 varying float vDepth;
 varying float vShapeSeed;
+varying float vTumble;
+varying float vGlint;
+varying float vKind; // 0.0=soft fluffy, 0.5=dendritic crystal, 1.0=diamond dust / bokeh
 
 void main() {
   float depth = aSeed0.z;
-  float invZ = 1.0 / (0.38 + depth * 1.65);
+  float invZ = 1.0 / (0.30 + depth * 1.62);
+  float seed = fract(aSeed0.x * 13.71 + aSeed1.z * 7.31);
+  float kindPick = fract(aSeed0.y * 19.37 + aSeed1.x * 11.13);
 
-  float gust = sin(uTime * 0.28 + depth * 4.0) * 0.08;
-  float sway = sin(uTime * aSeed1.y + aSeed1.z) * (0.045 + 0.04 * aSeed0.w) * invZ;
-  float windX = (uWind + gust) * uTime * 0.14 * invZ;
-  float fallY = aSeed1.x * uTime * 0.16 * invZ;
+  // Dual-harmonic gusting wind + organic air turbulence (no robotic pendulum sway)
+  float gustWave = sin(uTime * 0.22 + depth * 2.6) * 0.55 + sin(uTime * 0.61 + seed * 6.2831) * 0.22;
+  float gust = gustWave * 0.14 * (0.45 + uWind);
+  float swirlX = (
+    sin(uTime * aSeed1.y + aSeed1.z) * 0.052 +
+    sin(uTime * (aSeed1.y * 2.13) + aSeed1.z * 1.7 + depth * 5.0) * 0.022
+  ) * (0.65 + 0.55 * aSeed0.w) * invZ;
+  float swirlY = sin(uTime * (aSeed1.y * 1.45) + aSeed1.z * 2.3) * 0.018 * invZ;
 
-  float px = (uPointer.x - 0.5) * -0.18 * invZ;
-  float py = (uPointer.y - 0.5) * 0.11 * invZ;
+  float windX = (uWind * 0.15 + gust) * uTime * invZ;
+  // Slightly undulating terminal velocity so crystals float and dart naturally
+  float fallRate = aSeed1.x * (0.86 + 0.24 * sin(uTime * 0.55 + aSeed1.z));
+  float fallY = fallRate * uTime * 0.155 * invZ;
 
-  float x = mod(aSeed0.x + windX + sway + px + 1.25, 2.5) - 1.25;
-  float y = mod(aSeed0.y - fallY + py + 1.25, 2.5) - 1.25;
+  // Responsive multi-plane parallax breathing with pointer movement
+  float px = (uPointer.x - 0.5) * -0.22 * invZ;
+  float py = (uPointer.y - 0.5) * 0.14 * invZ;
 
-  float nearBlur = smoothstep(0.42, 0.08, depth);
-  float farBlur = smoothstep(0.42, 1.0, depth);
-  vBlur = clamp(nearBlur * 0.95 + farBlur * 0.35, 0.0, 1.0);
+  float x = mod(aSeed0.x + windX + swirlX + px + 1.32, 2.64) - 1.32;
+  float y = mod(aSeed0.y - fallY + swirlY + py + 1.32, 2.64) - 1.32;
+
+  // Optical focal plane covers mid-foreground to mid-ground so dendritic crystals lead
+  float nearBlur = smoothstep(0.28, 0.06, depth);
+  float farBlur = smoothstep(0.50, 1.0, depth);
+  vBlur = clamp(nearBlur * 1.0 + farBlur * 0.45, 0.0, 1.0);
   vDepth = depth;
-  vAngle = aSeed1.z + uTime * aSeed1.w;
-  vShapeSeed = fract(aSeed0.x * 13.7 + aSeed1.z * 7.3);
+  vShapeSeed = seed;
 
-  float frameScale = clamp(min(uResolution.x, uResolution.y) / 900.0, 0.75, 1.5);
-  float basePx = (1.6 + aSeed0.w * 4.4) * invZ * frameScale;
-  float bokehPx = nearBlur * (9.0 + aSeed0.w * 18.0) * frameScale;
-  gl_PointSize = clamp((basePx + bokehPx) * uDpr, 1.4, 46.0);
+  // Slow planar spin + 3D tumbling foreshortening
+  vAngle = aSeed1.z + uTime * aSeed1.w * 0.85;
+  vTumble = aSeed1.z * 2.7 + uTime * (0.75 + abs(aSeed1.w) * 0.9);
 
-  float baseAlpha = mix(0.86, 0.28, farBlur);
-  vAlpha = baseAlpha * (1.0 - nearBlur * 0.56) * (0.65 + 0.35 * aSeed0.w);
+  // Crisp specular flash when an ice crystal facet catches the light
+  float flashRaw = sin(uTime * (2.4 + seed * 4.5) + aSeed1.z * 9.0) * sin(vTumble);
+  vGlint = pow(max(0.0, flashRaw), 7.5) * (1.0 - nearBlur * 0.65);
+
+  // Assign crystal archetype: fluffy flakes (~50%), sharp dendritic 6-branch stars (~44%), soft sparkle (~6%)
+  vKind = kindPick < 0.44 ? 0.5 : (kindPick > 0.94 ? 1.0 : 0.0);
+
+  float frameScale = clamp(min(uResolution.x, uResolution.y) / 900.0, 0.78, 1.55);
+  float basePx = (1.5 + aSeed0.w * 5.0) * invZ * frameScale;
+  float crystalBoost = vKind == 0.5 ? 1.48 : 1.0;
+  float bokehPx = nearBlur * (9.0 + aSeed0.w * 19.0) * frameScale;
+  float glintPx = vGlint * 8.5 * frameScale;
+  gl_PointSize = clamp((basePx * crystalBoost + bokehPx + glintPx) * uDpr, 1.6, 56.0);
+
+  // Airy, luminous hierarchy: sharp mid-ground stars lead, extreme foreground melts into soft mist
+  float baseAlpha = mix(0.95, 0.36, farBlur);
+  float nearFade = mix(1.0, 0.24, nearBlur);
+  float sparkBoost = vGlint * 0.48;
+  vAlpha = clamp(baseAlpha * nearFade * (0.64 + 0.36 * aSeed0.w) + sparkBoost, 0.0, 1.0);
 
   gl_Position = vec4(x, y, 0.0, 1.0);
 }
@@ -2012,10 +2093,65 @@ varying float vAlpha;
 varying float vAngle;
 varying float vDepth;
 varying float vShapeSeed;
+varying float vTumble;
+varying float vGlint;
+varying float vKind;
 
-float hexPlate(vec2 p) {
+// Signed distance to a line segment
+float sdSegment(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a;
+  vec2 ba = b - a;
+  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-5), 0.0, 1.0);
+  return length(pa - ba * h);
+}
+
+// 6-fold polar symmetry dendritic snowflake SDF (crisp thin arms + delicate side needles)
+float dendriticCrystal(vec2 p, float seed) {
+  float ang = atan(p.y, p.x);
+  float rad = length(p);
+  float sector = 1.04719755; // pi / 3
+  float a = abs(mod(ang + sector * 0.5, sector) - sector * 0.5);
+  vec2 q = vec2(cos(a), sin(a)) * rad;
+
+  // Slender tapered primary crystal arm
+  float d = sdSegment(q, vec2(0.0, 0.0), vec2(0.90, 0.0)) - (0.030 - 0.015 * q.x);
+
+  // Inner angled feather branches
+  float b1x = 0.27 + seed * 0.07;
+  float b1Len = 0.24 + seed * 0.06;
+  float b1 = sdSegment(q, vec2(b1x, 0.0), vec2(b1x + b1Len * 0.58, b1Len * 0.82)) - 0.020;
+  d = min(d, b1);
+
+  // Outer angled feather branches
+  float b2x = 0.53 + (1.0 - seed) * 0.07;
+  float b2Len = 0.27 + (1.0 - seed) * 0.05;
+  float b2 = sdSegment(q, vec2(b2x, 0.0), vec2(b2x + b2Len * 0.56, b2Len * 0.83)) - 0.017;
+  d = min(d, b2);
+
+  // Delicate outer tip fork
+  float b3 = sdSegment(q, vec2(0.71, 0.0), vec2(0.87, 0.14)) - 0.014;
+  d = min(d, b3);
+
+  // Fine hexagonal ice core
+  float corePlate = max(q.x * 0.866025 + q.y * 0.5, q.y) - 0.095;
+  return min(d, corePlate);
+}
+
+// Organic puffy snow cluster (never a flat uniform circle)
+float fluffyFlake(vec2 p, float seed) {
+  float r = length(p);
+  float a = atan(p.y, p.x);
+  float wobble =
+    sin(a * 3.0 + seed * 6.2831) * 0.075 +
+    cos(a * 5.0 - seed * 12.566) * 0.045;
+  return r + wobble;
+}
+
+// 4-point delicate optical star glint for diamond-dust sparkle
+float starGlint(vec2 p) {
   vec2 q = abs(p);
-  return max(q.x * 0.866025 + q.y * 0.5, q.y);
+  float cross = exp(-q.x * 16.0) * exp(-q.y * 2.8) + exp(-q.y * 16.0) * exp(-q.x * 2.8);
+  return clamp(cross, 0.0, 1.0);
 }
 
 void main() {
@@ -2023,35 +2159,73 @@ void main() {
   float r = length(p);
   if (r > 1.0) discard;
 
-  float c1 = cos(vAngle);
-  float s1 = sin(vAngle);
-  vec2 p1 = mat2(c1, -s1, s1, c1) * p;
+  // Rotate in screen plane
+  float c = cos(vAngle);
+  float s = sin(vAngle);
+  vec2 pr = mat2(c, -s, s, c) * p;
 
-  float a2 = vAngle * 0.65 + 0.52 + vShapeSeed * 0.8;
-  float c2 = cos(a2);
-  float s2 = sin(a2);
-  vec2 p2 = mat2(c2, -s2, s2, c2) * (p * vec2(1.08, 0.92));
+  float mask = 0.0;
+  float core = 0.0;
 
-  float facet = min(hexPlate(p1), hexPlate(p2) * 1.06);
-  float shapeDist = mix(facet, r, clamp(vBlur * 0.85, 0.0, 1.0));
+  if (vKind > 0.4 && vKind < 0.6 && vBlur < 0.68) {
+    // 3D tumbling foreshortening on dendritic snowflakes
+    float tilt = mix(0.40, 1.0, abs(cos(vTumble)));
+    vec2 pt = vec2(pr.x / tilt, pr.y);
+    float d = dendriticCrystal(pt, vShapeSeed);
+    float soft = mix(0.055, 0.24, vBlur);
+    float crystalMask = smoothstep(soft, -0.025, d);
+    float softHalo = exp(-r * r * 5.0) * 0.30;
+    mask = clamp(crystalMask * 0.98 + softHalo, 0.0, 1.0);
+    core = smoothstep(0.30, 0.0, r) * 0.96;
+  } else if (vBlur > 0.62) {
+    // Ultra-soft Gaussian out-of-focus snow puff (no harsh soap-bubble rings)
+    float softCloud = exp(-r * r * 3.6);
+    float feather = smoothstep(1.0, 0.18, r);
+    float whisperEdge = exp(-pow(r - 0.58, 2.0) * 28.0) * 0.06;
+    mask = clamp(softCloud * feather * 0.72 + whisperEdge, 0.0, 1.0);
+    core = smoothstep(0.65, 0.0, r) * 0.55;
+  } else if (vKind > 0.92) {
+    // Tiny diamond-dust sparkle crystal (pinpoint star, never a bubble)
+    float pin = exp(-r * r * 14.0);
+    float glintCross = starGlint(pr) * 0.85;
+    mask = clamp(pin + glintCross, 0.0, 1.0);
+    core = smoothstep(0.28, 0.0, r);
+  } else {
+    // Organic soft cottony snow cluster
+    float d = fluffyFlake(pr, vShapeSeed);
+    float edgeSoft = mix(0.38, 0.72, vBlur);
+    float softBody = smoothstep(0.90, 0.90 - edgeSoft, d);
+    float glow = exp(-d * d * 5.4) * 0.62;
+    mask = clamp(softBody * 0.62 + glow, 0.0, 1.0);
+    core = smoothstep(0.50, 0.0, d) * 0.88;
+  }
 
-  float edgeSoft = mix(0.24, 0.72, vBlur);
-  float mask = smoothstep(0.96, 0.96 - edgeSoft, shapeDist);
-  float core = smoothstep(0.62, 0.0, r) * (1.0 - vBlur * 0.75);
-  float bokehRing = smoothstep(0.35, 0.82, r) * smoothstep(1.0, 0.78, r) * vBlur * 0.25;
+  // Crisp diamond-dust cross-star glint when crystal catches light
+  float spark = starGlint(pr) * vGlint * 1.05;
+  float finalAlpha = clamp((mask * 0.90 + spark) * vAlpha, 0.0, 0.96);
 
-  float finalAlpha = clamp((mask * 0.84 + core * 0.24 + bokehRing) * vAlpha, 0.0, 0.92);
+  // Dark / custom image: luminous crystalline frost-white -> pure starlight blue-white
+  vec3 iceTint = vec3(0.80, 0.90, 1.0);
+  vec3 brightCore = vec3(1.0, 1.0, 1.0);
+  vec3 darkCol = mix(iceTint, brightCore, clamp(core + (1.0 - vDepth) * 0.28 + spark * 0.65, 0.0, 1.0));
 
-  // Over dark mode or custom image: bright crisp snow; over plain light canvas: subtle cool-silver flake contrast
-  vec3 brightFlake = mix(vec3(0.88, 0.92, 0.96), vec3(1.0, 1.0, 1.0), core + (1.0 - vDepth) * 0.25);
-  vec3 daylightFlake = mix(vec3(0.64, 0.70, 0.76), vec3(0.96, 0.98, 1.0), smoothstep(0.80, 0.18, r));
-  float useBright = max(uDark, uHasImage * 0.85);
-  vec3 col = mix(daylightFlake, brightFlake, useBright);
+  // Light plain glass: richer translucent ice-blue crystals so snowfall reads clearly on bright UI
+  vec3 lightEdge = vec3(0.28, 0.50, 0.78);
+  vec3 lightCore = vec3(0.95, 0.98, 1.0);
+  vec3 lightCol = mix(lightEdge, lightCore, clamp(smoothstep(0.88, 0.20, r) * 0.42 + spark * 0.32, 0.0, 1.0));
 
-  gl_FragColor = vec4(col * finalAlpha, finalAlpha);
+  float useBright = max(uDark, uHasImage * 0.88);
+  vec3 col = mix(lightCol, darkCol, useBright);
+  float modeAlphaBoost = mix(1.22, 1.0, useBright);
+  float outAlpha = clamp(finalAlpha * modeAlphaBoost, 0.0, 0.96);
+
+  // Boost pure white sparkle on peak glint
+  col = mix(col, vec3(1.0, 1.0, 1.0), clamp(spark * mix(0.35, 0.88, useBright), 0.0, 1.0));
+
+  gl_FragColor = vec4(col * outAlpha, outAlpha);
 }
 `;
-var MAX_SNOW_PARTICLES = 2800;
+var MAX_SNOW_PARTICLES = 3600;
 var RAIN_AMOUNT_MAP = {
   off: 0,
   light: 0.38,
@@ -2060,8 +2234,8 @@ var RAIN_AMOUNT_MAP = {
 };
 var SNOW_COUNT_MAP = {
   off: 0,
-  light: 900,
-  medium: 1850,
+  light: 1100,
+  medium: 2300,
   heavy: MAX_SNOW_PARTICLES
 };
 var FOG_AMOUNT_MAP = {
@@ -2085,8 +2259,8 @@ function buildSnowParticleBuffer(count = MAX_SNOW_PARTICLES) {
     const o = i * 8;
     const x0 = (rand() - 0.5) * 2.5;
     const y0 = (rand() - 0.5) * 2.5;
-    const depth = 0.08 + Math.pow(rand(), 0.78) * 0.92;
-    const sizeBias = Math.pow(rand(), 2.2);
+    const depth = 0.06 + Math.pow(rand(), 0.72) * 0.94;
+    const sizeBias = Math.pow(rand(), 1.85);
     const fallSpeed = 0.55 + rand() * 0.85;
     const driftFreq = 0.45 + rand() * 1.15;
     const phase = rand() * Math.PI * 2;

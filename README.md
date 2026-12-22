@@ -1,4 +1,4 @@
-# EdgeEver 液态玻璃外观插件（v3.6）
+# EdgeEver 液态玻璃外观插件（v3.7）
 
 严格遵循 [EdgeEver 官方插件开发规范](https://github.com/tianma-if/edgeever/blob/main/docs/plugin-development.zh-CN.md) 与 [StyleKit「液态玻璃（liquid-glass）」光学规范](https://www.stylekit.top/api/design/liquid-glass/design.md?locale=zh) 的纯净无色玻璃质感，支持在 EdgeEver 插件市场直接填入 GitHub 链接一键下载运行。
 
@@ -8,8 +8,8 @@
   - 默认无任何内置假窗景，浅色为纯净冷灰素底（`#F2F4F7`），深色为纯净沉静素底（`#121519`）。
   - 支持在命令面板执行「导入 / 管理背景图片」或在光学工坊点击入口，上传/拖拽本地图片（自动压缩并持久化）或粘贴图片 URL，自由调节填充方式（铺满/适应）、背景压暗（`0%–65%`）并支持一键清除恢复素底。
 - **四种天气特效一键切换（[src/rain-glass-gl.ts](src/rain-glass-gl.ts) / [src/raindrop-merge-engine.ts](src/raindrop-merge-engine.ts)）**
-  - **3D 景深雪景（默认）**：WebGL 单 draw call 驱动 2,800 颗带景深虚化、风场漂移与前景散景的透明雪花。
-  - **真实雨窗（WebGL）**：预乘 alpha 透明折射，有导入图时真实凸透镜折射并擦亮凝雾。
+  - **3D 景深雪景（默认）**：WebGL 单 draw call 驱动 3,600 颗带真实 6 瓣分枝雪晶 SDF、3D 翻滚透视、柔和失焦雪团、阵风湍流与冰晶星芒闪烁的透明雪花。
+  - **真实雨窗（WebGL）**：预乘 alpha 透明圆润凸透镜高度场（双高光、底部弯月焦散、浅色冷蓝暗边与零脏灰竖条）；有导入图时真实折射并擦亮凝雾。
   - **水珠融合（rainyday 风格，原创 MIT Canvas 2D）**：离散水珠随机凝结、重力抖动滑落、**两两碰撞按面积守恒融合成大水珠并加速流下**、留拖尾细珠，并对导入背景图做倒置凸透镜折射。
   - **干燥玻璃**：清空画布并暂停渲染循环，零额外开销。
 - **纯净无色透明玻璃三栏架构 + 0%–85% 透明度滑条（[src/styles.css](src/styles.css)）**
