@@ -56,6 +56,7 @@ export class GlassFilterRegistry {
   private defs: SVGDefsElement | null = null;
   private readonly filters = new Map<string, { id: string; el: SVGFilterElement; refCount: number }>();
   private counter = 0;
+  private epoch = 0;
 
   constructor(doc: Document) {
     this.doc = doc;
@@ -63,7 +64,8 @@ export class GlassFilterRegistry {
 
   private ensureRoot(): SVGDefsElement {
     if (this.defs && this.svg?.isConnected) return this.defs;
-    // Previous SVG root was removed from DOM; drop stale filter references so acquire() rebuilds them.
+    // Previous SVG root was removed from DOM; bump epoch and drop stale refs so old release() calls cannot delete rebuilt filters.
+    this.epoch += 1;
     this.filters.clear();
     const svg = createSvgEl(this.doc, "svg", {
       id: "edgeever-liquid-glass-svg-defs",
@@ -90,12 +92,12 @@ export class GlassFilterRegistry {
     return `${qw}x${qh}|r${qr}|b${qb}|${spec.variant}|${spec.strength}|dpr${spec.dpr}`;
   }
 
-  acquire(spec: GlassFilterSpec): { filterId: string; key: string } {
+  acquire(spec: GlassFilterSpec): { filterId: string; key: string; epoch: number } {
     const key = this.cacheKey(spec);
     const existing = this.filters.get(key);
     if (existing && existing.el.isConnected && this.svg?.isConnected) {
       existing.refCount += 1;
-      return { filterId: existing.id, key };
+      return { filterId: existing.id, key, epoch: this.epoch };
     }
     if (existing) {
       this.filters.delete(key);
@@ -192,10 +194,11 @@ export class GlassFilterRegistry {
     const defs = this.ensureRoot();
     defs.appendChild(filter);
     this.filters.set(key, { id: filterId, el: filter, refCount: 1 });
-    return { filterId, key };
+    return { filterId, key, epoch: this.epoch };
   }
 
-  release(key: string): void {
+  release(key: string, epoch?: number): void {
+    if (epoch !== undefined && epoch !== this.epoch) return;
     const entry = this.filters.get(key);
     if (!entry) return;
     entry.refCount -= 1;

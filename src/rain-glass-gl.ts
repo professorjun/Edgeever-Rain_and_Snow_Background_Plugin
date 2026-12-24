@@ -9,6 +9,11 @@
  * - "dry":  Clears canvas transparently and pauses animation loop (0 GPU work).
  */
 
+import {
+  computeAdaptiveGlassTuning,
+  sampleImageBackdropLevels,
+  type BackdropLevels,
+} from "./backdrop-adapt";
 import type { BackgroundFit, RainIntensity, WeatherMode, WindowFog } from "./types";
 
 export const VERTEX_SHADER_SRC = `
@@ -33,6 +38,7 @@ uniform float uRainAmount;
 uniform float uFogAmount;
 uniform float uDark;
 uniform float uHasImage;
+uniform float uUseBright;
 uniform float uDim;
 uniform vec2 uPointer;
 
@@ -50,9 +56,15 @@ float Saw(float b, float t) {
   return smoothstep(0.0, b, t) * smoothstep(1.0, b, t);
 }
 
+// True hemispherical water-droplet dome height (sharp contact line, crisp spherical curvature)
+float domeHeight(float d, float radius) {
+  float x = clamp(d / radius, 0.0, 1.0);
+  return sqrt(max(0.0, 1.0 - x * x));
+}
+
 vec2 DropLayer(vec2 uv, float t) {
   vec2 UV = uv;
-  uv.y += t * 0.72;
+  uv.y += t * 0.68;
 
   vec2 a = vec2(6.0, 1.0);
   vec2 grid = a * 2.0;
@@ -65,74 +77,96 @@ vec2 DropLayer(vec2 uv, float t) {
   vec3 n = N13(id.x * 35.2 + id.y * 2376.1);
   vec2 st = fract(uv * grid) - vec2(0.5, 0.0);
 
-  // Subtle horizontal meander so water slides organically down glass
-  float x = n.x - 0.5;
-  float y = UV.y * 19.0 + n.y * 6.2831;
-  float wiggle = sin(y + sin(y * 1.15) * 0.85);
-  x += wiggle * (0.5 - abs(x)) * (n.z - 0.5) * 1.05;
-  x *= 0.72;
+  // Per-drop radius & safe horizontal clamp so NO drop ever gets sliced by cell edges
+  float dropR = 0.30 + 0.09 * fract(n.x * 13.7);
+  float maxOffX = max(0.0, 0.46 - dropR);
 
-  // Non-uniform fall cadence: droplets hesitate, accelerate, then shed
+  // Subtle horizontal meander strictly clamped inside cell boundary
+  float baseX = (n.x - 0.5) * 2.0 * maxOffX;
+  float yWave = UV.y * 19.0 + n.y * 6.2831;
+  float wiggle = sin(yWave + sin(yWave * 1.15) * 0.85);
+  float x = clamp(baseX + wiggle * maxOffX * 0.45 * (n.z - 0.5), -maxOffX, maxOffX);
+
+  // Non-uniform fall cadence kept strictly away from top/bottom cell edges (0.14..0.86)
   float ti = fract(t * (0.85 + n.y * 0.35) + n.z);
-  y = (Saw(0.84, ti) - 0.5) * 0.90 + 0.5;
+  float y = 0.14 + Saw(0.84, ti) * 0.72;
   vec2 p = vec2(x, y);
 
-  // Teardrop gravity profile: smooth rounded convex dome with plump lower belly
+  // Natural teardrop gravity profile: noticeably tapered crown, fuller lower belly, slight organic wobble
   vec2 dp = (st - p) * a.yx;
-  float crownTaper = 1.0 + clamp(dp.y, -0.35, 0.35) * 0.28;
-  float d = length(vec2(dp.x * crownTaper, dp.y * 0.94));
-  float mainDrop = smoothstep(0.46, 0.04, d);
+  float ang = atan(dp.y, dp.x);
+  float organic = 1.0 + sin(ang * 3.0 + n.z * 6.2831) * 0.035;
+  float crownTaper = 1.0 + smoothstep(-0.34, 0.38, dp.y) * 0.58;
+  float d = length(vec2(dp.x * crownTaper, dp.y * 0.74)) * organic;
+  float mainDrop = domeHeight(d, dropR);
 
-  // Soft wet wipe trail directly behind the falling drop
+  // Clean wet wipe trail directly behind the falling drop
   float r = sqrt(smoothstep(1.0, y, st.y));
   float cd = abs(st.x - x);
-  float trail = smoothstep(0.22 * r, 0.08 * r * r, cd);
-  float trailFront = smoothstep(-0.02, 0.03, st.y - y);
+  float trail = smoothstep(0.18 * r, 0.08 * r * r, cd);
+  float trailFront = smoothstep(-0.015, 0.025, st.y - y);
   trail *= trailFront * r * r;
 
-  // Residual micro-beads smoothly pinned along the wake
+  // Small slightly-elongated residual beads strictly contained inside cell
   float by = UV.y;
-  float trail2 = smoothstep(0.18 * r, 0.0, cd);
-  float wakeGate = smoothstep(0.0, 0.45, max(0.0, (sin(by * (1.0 - by) * 95.0 + n.x * 12.0) - st.y)) * trail2 * trailFront * n.z);
-  float localY = fract(by * 10.5) + (st.y - 0.5);
-  float dd = length((st - vec2(x, localY)) * vec2(1.0, 1.18));
-  float droplets = smoothstep(0.32, 0.03, dd) * (0.35 + 0.65 * wakeGate);
+  float trail2 = smoothstep(0.16 * r, 0.0, cd);
+  float wakeGate = smoothstep(0.0, 0.42, max(0.0, (sin(by * (1.0 - by) * 110.0 + n.x * 12.0) - st.y)) * trail2 * trailFront * n.z);
+  float localY = fract(by * 10.0) + (st.y - 0.5);
+  float dd = length((st - vec2(x, localY)) * vec2(1.0, 1.42));
+  float droplets = domeHeight(dd, 0.22) * (0.20 + 0.80 * wakeGate);
 
-  float m = max(mainDrop, droplets * r * trailFront * 0.78);
+  float m = max(mainDrop, droplets * r * trailFront * 0.80);
   return vec2(m, trail);
 }
 
 float StaticDrops(vec2 uv, float t) {
-  uv *= 28.0;
+  uv *= 24.0;
   vec2 id = floor(uv);
   uv = fract(uv) - 0.5;
   vec3 n = N13(id.x * 107.45 + id.y * 3543.654);
-  vec2 p = (n.xy - 0.5) * 0.66;
-  float d = length((uv - p) * vec2(1.0, 1.06));
+
+  // Keep ~35% of cells empty so glass breathes naturally
+  float exist = smoothstep(0.30, 0.40, n.z);
+  if (exist <= 0.001) return 0.0;
+
+  // Size-dependent gravity sag (larger beads droop taller; smaller ones stay rounder)
+  float sizeT = fract(n.x * 17.3);
+  float radius = 0.14 + 0.18 * sizeT;
+  float stretchY = mix(1.04, 0.78, sizeT);
+  float maxOff = max(0.0, 0.46 - radius / min(1.0, stretchY));
+  vec2 p = (n.xy - 0.5) * 2.0 * maxOff;
+
+  vec2 q = uv - p;
+  float crown = 1.0 + smoothstep(-radius, radius, q.y) * (0.12 + 0.26 * sizeT);
+  float ang = atan(q.y, q.x);
+  float wobble = 1.0 + sin(ang * 2.0 + n.y * 6.2831) * 0.045 + cos(ang * 3.0 + n.z * 6.2831) * 0.03;
+  float d = length(vec2(q.x * crown, q.y * stretchY)) * wobble;
+
   float fade = Saw(0.04, fract(t + n.z));
-  float sizeBias = 0.28 + 0.14 * fract(n.x * 17.3);
-  return smoothstep(sizeBias, 0.02, d) * (0.45 + 0.55 * fract(n.z * 10.0)) * fade;
+  return domeHeight(d, radius) * exist * (0.55 + 0.45 * fract(n.z * 10.0)) * fade;
 }
 
 float MicroDrops(vec2 uv, float t) {
-  uv *= 60.0;
+  uv *= 52.0;
   vec2 id = floor(uv);
   uv = fract(uv) - 0.5;
   vec3 n = N13(id.x * 213.7 + id.y * 1987.3);
-  vec2 p = (n.xy - 0.5) * 0.72;
-  float d = length(uv - p);
-  float twinkle = 0.70 + 0.30 * sin(t * 0.5 + n.z * 6.2831);
-  float exist = smoothstep(0.58, 0.94, n.z);
-  return smoothstep(0.30, 0.04, d) * exist * twinkle;
+  float exist = smoothstep(0.62, 0.94, n.z);
+  if (exist <= 0.001) return 0.0;
+  float radius = 0.16 + 0.08 * fract(n.x * 9.7);
+  float maxOff = max(0.0, 0.46 - radius);
+  vec2 p = (n.xy - 0.5) * 2.0 * maxOff;
+  float d = length((uv - p) * vec2(1.0, 1.08));
+  float twinkle = 0.78 + 0.22 * sin(t * 0.45 + n.z * 6.2831);
+  return domeHeight(d, radius) * exist * twinkle * 0.58;
 }
 
 vec2 RainField(vec2 uv, float t, float rainAmount) {
-  float micro = MicroDrops(uv, t * 0.14) * 0.18 * smoothstep(0.08, 0.85, rainAmount);
-  float s = StaticDrops(uv, t * 0.18) * 0.82 * smoothstep(-0.15, 0.88, rainAmount);
+  float micro = MicroDrops(uv, t * 0.14) * (uHasImage > 0.5 ? 0.55 : 0.0) * smoothstep(0.08, 0.85, rainAmount);
+  float s = StaticDrops(uv, t * 0.18) * 0.92 * smoothstep(-0.15, 0.88, rainAmount);
   vec2 layer1 = DropLayer(uv * 1.12, t * 0.24) * smoothstep(0.10, 0.82, rainAmount);
   vec2 layer2 = DropLayer(uv * 1.72 + vec2(3.7, 1.9), t * 0.20) * smoothstep(0.30, 0.98, rainAmount);
 
-  // Smooth max-blend avoids noisy jagged puddles while keeping domes plump & rounded
   float c = max(max(layer1.x, layer2.x), max(s, micro));
   float trail = max(layer1.y, layer2.y);
   return vec2(c, trail);
@@ -149,37 +183,38 @@ void main() {
   vec2 parallax = (uPointer - 0.5) * 0.012;
   vec2 baseUv = clamp(texUv + parallax, 0.004, 0.996);
 
-  // Wider central-difference kernel gives smooth spherical dome normals instead of 1px wireframe edges
+  // Tight central-difference kernel preserves razor-sharp water droplet reflections
   vec2 c = RainField(aspectUv, uTime, uRainAmount);
-  float e = 0.0026;
+  float e = 0.0012;
   float cxp = RainField(aspectUv + vec2(e, 0.0), uTime, uRainAmount).x;
   float cxm = RainField(aspectUv - vec2(e, 0.0), uTime, uRainAmount).x;
   float cyp = RainField(aspectUv + vec2(0.0, e), uTime, uRainAmount).x;
   float cym = RainField(aspectUv - vec2(0.0, e), uTime, uRainAmount).x;
-  vec2 normal = vec2(cxp - cxm, cyp - cym) * 0.55;
+  vec2 normal = vec2(cxp - cxm, cyp - cym) * 0.52;
   float edgeMag = length(normal);
 
-  vec3 N3 = normalize(vec3(normal * 5.2, 1.0));
+  vec3 N3 = normalize(vec3(normal * 7.8, 1.0));
   vec3 viewDir = vec3(0.0, 0.0, 1.0);
-  vec2 lightShift = (uPointer - 0.5) * 0.25;
-  vec3 keyLight = normalize(vec3(-0.42 + lightShift.x, 0.72 - lightShift.y, 0.56));
-  vec3 fillLight = normalize(vec3(0.36, 0.34, 0.87));
-  vec3 bottomCaustic = normalize(vec3(0.18, -0.78, 0.59));
+  vec2 lightShift = (uPointer - 0.5) * 0.24;
+  vec3 keyLight = normalize(vec3(-0.44 + lightShift.x, 0.72 - lightShift.y, 0.54));
+  vec3 fillLight = normalize(vec3(0.38, 0.34, 0.86));
+  vec3 bottomCaustic = normalize(vec3(0.20, -0.80, 0.56));
 
-  float dropMask = smoothstep(0.06, 0.38, c.x);
-  float domeBody = smoothstep(0.10, 0.82, c.x);
-  float specKey = pow(max(dot(N3, keyLight), 0.0), 28.0) * dropMask;
-  float specBroad = pow(max(dot(N3, fillLight), 0.0), 6.0) * dropMask * 0.42;
-  float causticGlow = pow(max(dot(N3, bottomCaustic), 0.0), 5.5) * dropMask;
-  float fresnel = pow(1.0 - max(dot(N3, viewDir), 0.0), 2.2) * dropMask;
-  float rimEdge = smoothstep(0.04, 0.34, edgeMag) * dropMask;
-  float undersideShade = smoothstep(0.02, 0.24, -normal.y) * dropMask;
-  float trailGloss = smoothstep(0.20, 0.90, c.y) * (1.0 - dropMask);
+  // Crisp optical contact line instead of a wide mushy fade
+  float dropMask = smoothstep(0.02, 0.14, c.x);
+  float contactRim = smoothstep(0.02, 0.12, c.x) * (1.0 - smoothstep(0.18, 0.42, c.x));
+  float specKey = pow(max(dot(N3, keyLight), 0.0), 76.0) * dropMask;
+  float specBroad = pow(max(dot(N3, fillLight), 0.0), 18.0) * dropMask * 0.34;
+  float causticGlow = pow(max(dot(N3, bottomCaustic), 0.0), 14.0) * dropMask;
+  float fresnel = pow(1.0 - max(dot(N3, viewDir), 0.0), 3.0) * dropMask;
+  float rimEdge = smoothstep(0.04, 0.26, edgeMag) * dropMask;
+  float undersideShade = smoothstep(0.015, 0.16, -normal.y) * dropMask;
+  float trailGloss = smoothstep(0.20, 0.88, c.y) * (1.0 - dropMask);
 
-  // Mode A: User imported an image -> vivid convex lens refraction, prism dispersion & clear wet trails
+  // Mode A: User imported an image -> crisp high-res lens refraction, prism dispersion & sharp speculars
   if (uHasImage > 0.5) {
-    vec2 refractedUv = clamp(baseUv + normal * 0.46, 0.003, 0.997);
-    vec2 disp = normal * 0.020 * smoothstep(0.02, 0.22, edgeMag);
+    vec2 refractedUv = clamp(baseUv + normal * 0.42, 0.003, 0.997);
+    vec2 disp = normal * 0.014 * smoothstep(0.02, 0.18, edgeMag);
     vec4 sharpCenter = texture2D(uTexSharp, refractedUv);
     vec3 refractedSharp = vec3(
       texture2D(uTexSharp, clamp(refractedUv + disp, 0.003, 0.997)).r,
@@ -188,19 +223,20 @@ void main() {
     );
     vec4 fogSample = texture2D(uTexFoggy, baseUv);
     float imgAlpha = max(sharpCenter.a, fogSample.a);
-    float clearMask = clamp(max(c.y * 0.96, smoothstep(0.04, 0.30, c.x)), 0.0, 1.0);
-    vec3 col = mix(refractedSharp, fogSample.rgb, uFogAmount * (1.0 - clearMask));
+    float clearMask = clamp(max(c.y * 0.96, smoothstep(0.02, 0.18, c.x)), 0.0, 1.0);
+    // Keep cleared droplets razor sharp; dial back overall mist veil for clarity
+    vec3 col = mix(refractedSharp, fogSample.rgb, (uFogAmount * 0.72) * (1.0 - clearMask));
     col *= (1.0 - uDim);
-    // Volumetric water lens shading + warm lower caustic + crisp rounded key highlight
-    col *= 1.0 - undersideShade * mix(0.14, 0.26, uDark);
-    col += vec3(0.94, 0.97, 1.0) * causticGlow * mix(0.26, 0.44, uDark);
-    col += vec3(0.88, 0.94, 1.0) * (fresnel * 0.18 + rimEdge * 0.12);
-    col += vec3(0.99, 0.995, 1.0) * (specKey * mix(0.82, 1.02, uDark) + specBroad * 0.32);
+    // Crisp dark contact meniscus + bright lower caustic + pinpoint window specular
+    col *= 1.0 - (undersideShade * 0.30 + contactRim * 0.16) * mix(0.75, 1.0, uDark);
+    col += vec3(0.95, 0.98, 1.0) * causticGlow * mix(0.32, 0.52, uDark);
+    col += vec3(0.90, 0.95, 1.0) * (fresnel * 0.24 + rimEdge * 0.14);
+    col += vec3(1.0, 1.0, 1.0) * (specKey * mix(0.95, 1.20, uDark) + specBroad * 0.36);
 
     float beadAlpha = clamp(
-      domeBody * 0.14 + specKey * 0.85 + causticGlow * 0.40 + fresnel * 0.22 + undersideShade * 0.24,
+      contactRim * 0.22 + specKey * 0.95 + causticGlow * 0.45 + fresnel * 0.26 + undersideShade * 0.28,
       0.0,
-      0.86
+      0.92
     );
     float outAlpha = max(imgAlpha, beadAlpha);
     vec3 outCol = clamp(col, 0.0, 1.0);
@@ -208,28 +244,41 @@ void main() {
     return;
   }
 
-  // Mode B: No custom image -> plump glossy glass droplets with ZERO dirty gray streaks on light glass
-  float lightBody = domeBody * mix(0.14, 0.10, uDark);
-  float highlight =
-    specKey * mix(0.95, 1.02, uDark) +
-    specBroad * mix(0.30, 0.38, uDark) +
-    causticGlow * mix(0.36, 0.44, uDark) +
-    fresnel * mix(0.18, 0.22, uDark);
-  float shade = undersideShade * mix(0.46, 0.38, uDark) + rimEdge * mix(0.20, 0.10, uDark);
-  // Subtle glossy sheen only on dark glass; keep light glass spotless (no gray vertical smears!)
-  float trailSheen = trailGloss * uDark * 0.055;
-  float alpha = clamp(lightBody + highlight + shade + trailSheen, 0.0, 0.88);
+  // Mode B: Bright-field & dark-field volumetric droplet optics (zero harsh sketch outlines)
+  // Upper-to-lower hemisphere refraction gradient creates real 3D lens volume even with no backdrop photo.
+  float domeTilt = clamp(normal.y * 1.45, -1.0, 1.0);
+  float upperShade = smoothstep(0.05, 0.65, domeTilt) * dropMask;
+  float lowerGlow = smoothstep(-0.02, -0.60, domeTilt) * dropMask;
+  float softContact = smoothstep(0.02, 0.18, c.x) * (1.0 - smoothstep(0.18, 0.52, c.x));
+  float softEdgeAa = smoothstep(0.015, 0.12, c.x);
 
-  vec3 darkOut = mix(
-    vec3(0.04, 0.08, 0.14),
-    vec3(0.94, 0.97, 1.0),
-    clamp((highlight + trailSheen * 2.0) / max(highlight + shade + trailSheen * 2.0 + 0.001, 0.001), 0.0, 1.0)
-  );
-  // Light glass: deeper cool-blue lower meniscus shade + crisp pure-white top specular so drops pop on white
-  float lightLit = clamp((specKey * 1.65 + causticGlow * 0.85 + specBroad * 0.55) / max(highlight + shade + 0.001, 0.001), 0.0, 1.0);
-  vec3 lightMeniscus = mix(vec3(0.18, 0.33, 0.52), vec3(0.42, 0.58, 0.78), fresnel);
-  vec3 lightLens = mix(lightMeniscus, vec3(1.0, 1.0, 1.0), lightLit);
-  vec3 tint = mix(lightLens, darkOut, uDark);
+  if (uDark > 0.5) {
+    // Dark glass: deep translucent obsidian interior + lower caustic bounce + crisp pinpoint window glint
+    float envGrad = smoothstep(-0.55, 0.75, normal.y) * dropMask * 0.16;
+    float highlight =
+      specKey * 1.15 +
+      specBroad * 0.34 +
+      causticGlow * 0.48 +
+      fresnel * 0.24 +
+      lowerGlow * 0.22;
+    float shade = undersideShade * 0.36 + softContact * 0.16 + envGrad;
+    float trailSheen = trailGloss * 0.05;
+    float alpha = clamp((highlight + shade + trailSheen) * softEdgeAa + trailSheen, 0.0, 0.90);
+    float hMix = clamp((highlight + trailSheen * 2.0) / max(highlight + shade + trailSheen * 2.0 + 0.001, 0.001), 0.0, 1.0);
+    vec3 tint = mix(vec3(0.02, 0.05, 0.10), vec3(0.95, 0.98, 1.0), hMix);
+    gl_FragColor = vec4(tint * alpha, alpha);
+    return;
+  }
+
+  // Light glass: soft cool-blue upper-inner lens tone + bottom-right soft contact shadow + bright white lower caustic
+  // Zero harsh black wireframe rings!
+  float lightShadow = undersideShade * 0.22 + softContact * 0.10 + upperShade * 0.16;
+  float lightBright = specKey * 0.95 + lowerGlow * 0.28 + causticGlow * 0.30;
+  float alpha = clamp((lightShadow + lightBright * 0.75) * softEdgeAa, 0.0, 0.58);
+  vec3 shadowTone = vec3(0.32, 0.48, 0.66);
+  vec3 brightTone = vec3(1.0, 1.0, 1.0);
+  float brightMix = clamp(lightBright / max(lightShadow + lightBright + 0.001, 0.001), 0.0, 1.0);
+  vec3 tint = mix(shadowTone, brightTone, brightMix);
   gl_FragColor = vec4(tint * alpha, alpha);
 }
 `;
@@ -324,6 +373,7 @@ precision highp float;
 
 uniform float uDark;
 uniform float uHasImage;
+uniform float uUseBright;
 
 varying float vBlur;
 varying float vAlpha;
@@ -451,7 +501,7 @@ void main() {
   vec3 lightCore = vec3(0.95, 0.98, 1.0);
   vec3 lightCol = mix(lightEdge, lightCore, clamp(smoothstep(0.88, 0.20, r) * 0.42 + spark * 0.32, 0.0, 1.0));
 
-  float useBright = max(uDark, uHasImage * 0.88);
+  float useBright = clamp(uUseBright, 0.0, 1.0);
   vec3 col = mix(lightCol, darkCol, useBright);
   float modeAlphaBoost = mix(1.22, 1.0, useBright);
   float outAlpha = clamp(finalAlpha * modeAlphaBoost, 0.0, 0.96);
@@ -529,7 +579,7 @@ function rasterizeUserImage(
   viewW: number,
   viewH: number,
 ): { sharp: HTMLCanvasElement; foggy: HTMLCanvasElement } {
-  const tw = 960;
+  const tw = Math.min(1920, Math.max(960, Math.round(viewW * Math.min(window.devicePixelRatio || 1, 1.5))));
   const th = Math.max(360, Math.round((tw * viewH) / Math.max(1, viewW)));
   const sharp = doc.createElement("canvas");
   sharp.width = tw;
@@ -553,8 +603,9 @@ function rasterizeUserImage(
   foggy.height = th;
   const fCtx = foggy.getContext("2d")!;
   fCtx.clearRect(0, 0, tw, th);
-  fCtx.filter = "blur(14px)";
-  fCtx.drawImage(sharp, -18, -18, tw + 36, th + 36);
+  // Lighter 6px mist avoids muddy triple-blur under translucent glass panels
+  fCtx.filter = "blur(6px)";
+  fCtx.drawImage(sharp, -10, -10, tw + 20, th + 20);
   fCtx.filter = "none";
   fCtx.globalCompositeOperation = "source-atop";
   fCtx.fillStyle = "rgba(255, 255, 255, 0.06)";
@@ -585,6 +636,7 @@ export class RainWindowGL {
 
   private rafId = 0;
   private startTs = 0;
+  private lastDrawTs = 0;
   private dpr = 1;
   private pointerX = 0.5;
   private pointerY = 0.5;
@@ -599,6 +651,7 @@ export class RainWindowGL {
   private bgFit: BackgroundFit = "cover";
   private bgDim = 0;
   private loadedImg: HTMLImageElement | null = null;
+  private backdropLevels: BackdropLevels | null = null;
   private imageLoadToken = 0;
   private onResizeBound: () => void;
   private onPointerMoveBound: (e: PointerEvent) => void;
@@ -707,6 +760,7 @@ export class RainWindowGL {
     if (!src) {
       this.imageLoadToken++;
       this.loadedImg = null;
+      this.backdropLevels = null;
       this.hasGlImageTexture = false;
       if (this.gl) this.ensureDummyTextures(this.gl);
       this.renderFrame((performance.now() - this.startTs) / 1000 + 12.4);
@@ -730,6 +784,7 @@ export class RainWindowGL {
     img.onload = () => {
       if (token !== this.imageLoadToken) return;
       this.loadedImg = img;
+      this.backdropLevels = sampleImageBackdropLevels(this.doc, img);
       this.uploadLoadedImageTexture();
       this.renderFrame((performance.now() - this.startTs) / 1000 + 12.4);
     };
@@ -737,6 +792,7 @@ export class RainWindowGL {
       // Remote host without CORS headers: CSS <img> still renders it cleanly; WebGL uses transparent rain/snow overlay
       if (token !== this.imageLoadToken) return;
       this.loadedImg = null;
+      this.backdropLevels = null;
       this.hasGlImageTexture = false;
       if (this.gl) this.ensureDummyTextures(this.gl);
       this.renderFrame((performance.now() - this.startTs) / 1000 + 12.4);
@@ -809,6 +865,7 @@ export class RainWindowGL {
   private isAnimated(): boolean {
     if (this.reducedMotion) return false;
     if (this.weather === "dry" || this.intensity === "off") return false;
+    if (this.doc.visibilityState === "hidden") return false;
     return true;
   }
 
@@ -905,7 +962,7 @@ export class RainWindowGL {
     gl.bufferData(gl.ARRAY_BUFFER, buildSnowParticleBuffer(MAX_SNOW_PARTICLES), gl.STATIC_DRAW);
     this.snowSeed0Loc = gl.getAttribLocation(snowProg, "aSeed0");
     this.snowSeed1Loc = gl.getAttribLocation(snowProg, "aSeed1");
-    for (const name of ["uTime", "uDpr", "uWind", "uResolution", "uPointer", "uDark", "uHasImage"]) {
+    for (const name of ["uTime", "uDpr", "uWind", "uResolution", "uPointer", "uDark", "uHasImage", "uUseBright"]) {
       this.snowUniforms[name] = gl.getUniformLocation(snowProg, name);
     }
 
@@ -1063,8 +1120,10 @@ export class RainWindowGL {
       gl.uniform1f(this.snowUniforms.uWind!, wind);
       gl.uniform2f(this.snowUniforms.uResolution!, this.canvas.width, this.canvas.height);
       gl.uniform2f(this.snowUniforms.uPointer!, this.pointerX, this.pointerY);
+      const tuning = computeAdaptiveGlassTuning(this.backdropLevels, dark > 0.5);
       gl.uniform1f(this.snowUniforms.uDark!, dark);
       gl.uniform1f(this.snowUniforms.uHasImage!, this.bgSrc ? 1.0 : 0.0);
+      gl.uniform1f(this.snowUniforms.uUseBright!, tuning.useBrightParticles);
 
       gl.drawArrays(gl.POINTS, 0, snowCount);
       gl.disable(gl.BLEND);
@@ -1077,7 +1136,9 @@ export class RainWindowGL {
         this.rafId = 0;
         return;
       }
-      if (this.doc.visibilityState !== "hidden") {
+      // Cap animation updates to ~30fps so high-refresh displays don't waste GPU power
+      if (now - this.lastDrawTs >= 33) {
+        this.lastDrawTs = now;
         this.renderFrame((now - this.startTs) / 1000 + 12.4);
       }
       this.rafId = requestAnimationFrame(tick);

@@ -2,7 +2,7 @@
   "type": "plugin",
   "id": "com.stylekit.edgeever.liquid-glass",
   "name": "Liquid Glass Appearance",
-  "version": "3.7.1",
+  "version": "3.8.0",
   "apiVersion": "2",
   "settingsUi": "host",
   "description": "Clean colorless Liquid Glass for EdgeEver with custom background image import window, transparent WebGL 3D snowfall / rain refraction, and 0%-85% continuous glass opacity.",
@@ -64,29 +64,6 @@
               "light": "轻柔（细雪 / 微雨）",
               "medium": "自然（推荐）",
               "heavy": "浓郁（纷雪 / 大雨）"
-            }
-          }
-        }
-      },
-      {
-        "key": "glass_clarity",
-        "type": "select",
-        "label": "Glass transparency preset",
-        "description": "Quick preset for panel clarity; fine-tune 0%-85% below or in the studio panel.",
-        "default": "crystal",
-        "options": [
-          { "value": "ultra-clear", "label": "Fully transparent (0%)" },
-          { "value": "crystal", "label": "Pure crystal glass (24%, Recommended)" },
-          { "value": "balanced", "label": "Soft frosted reading glass (48%)" }
-        ],
-        "locales": {
-          "zh-CN": {
-            "label": "玻璃透明质感预设",
-            "description": "快捷切换透明质感档位；可在下方或光学工坊精细调节 0%–85%。",
-            "options": {
-              "ultra-clear": "全透 0%（无模糊直透背景）",
-              "crystal": "纯净水晶玻璃（24%，推荐）",
-              "balanced": "柔雾护眼玻璃（48%）"
             }
           }
         }
@@ -188,19 +165,6 @@
         }
       },
       {
-        "key": "desktop_window_material",
-        "type": "boolean",
-        "label": "Desktop native glass window material",
-        "description": "Enables macOS vibrancy or Windows 11 Mica/Acrylic on EdgeEver Desktop when supported.",
-        "default": true,
-        "locales": {
-          "zh-CN": {
-            "label": "桌面端原生玻璃窗口材质",
-            "description": "在 macOS 与 Windows 11 官方桌面端启用原生半透明窗口材质。"
-          }
-        }
-      },
-      {
         "key": "desktop_material_mode",
         "type": "select",
         "label": "Desktop window material type",
@@ -220,6 +184,173 @@
               "glass": "Acrylic 亚克力（采样背后窗口）",
               "none": "关闭原生材质（素底 / 自定义背景图）"
             }
+          }
+        }
+      },
+      {
+        "key": "appearance_mode",
+        "type": "select",
+        "label": "Appearance mode",
+        "description": "Follow EdgeEver theme automatically or lock light crystal / dark obsidian.",
+        "default": "auto",
+        "options": [
+          { "value": "auto", "label": "Follow EdgeEver (Auto)" },
+          { "value": "light", "label": "Lock Light Crystal" },
+          { "value": "dark", "label": "Lock Dark Obsidian" }
+        ],
+        "locales": {
+          "zh-CN": {
+            "label": "深浅外观模式",
+            "description": "默认跟随 EdgeEver 当前明暗，也可独立锁定为浅色水晶或深色曜石模式。",
+            "options": {
+              "auto": "跟随 EdgeEver（自动）",
+              "light": "锁定浅色水晶",
+              "dark": "锁定深色曜石"
+            }
+          }
+        }
+      },
+      {
+        "key": "material_palette",
+        "type": "select",
+        "label": "Architectural material palette",
+        "description": "Select a restrained architectural glass tint: Marble White, Champagne Gold, or Tranquil Slate.",
+        "default": "marble",
+        "options": [
+          { "value": "marble", "label": "Marble White / Obsidian" },
+          { "value": "champagne", "label": "Champagne Gold" },
+          { "value": "slate", "label": "Tranquil Slate" }
+        ],
+        "locales": {
+          "zh-CN": {
+            "label": "整体材质配色",
+            "description": "摒弃彩色渐变，精选大理石白、香槟金与静谧灰三套克制建筑质感。",
+            "options": {
+              "marble": "大理石白（深色：墨玉黑曜石）",
+              "champagne": "香槟金（温润金属冷暖）",
+              "slate": "静谧灰（建筑冷灰）"
+            }
+          }
+        }
+      },
+      {
+        "key": "oled_dark",
+        "type": "boolean",
+        "label": "OLED pure black dark mode",
+        "description": "Use #000000 pure black canvas with crisp Fresnel edges in dark mode.",
+        "default": false,
+        "locales": {
+          "zh-CN": {
+            "label": "OLED 纯黑深色模式",
+            "description": "深色模式下启用 #000000 纯黑底板与高对比菲涅尔高光边缘，兼顾 OLED 护眼与层次感。"
+          }
+        }
+      },
+      {
+        "key": "reading_width",
+        "type": "select",
+        "label": "Editor reading width",
+        "description": "Adjust maximum line width of note body text.",
+        "default": "balanced",
+        "options": [
+          { "value": "focus", "label": "Focus (640px)" },
+          { "value": "balanced", "label": "Balanced (780px, Recommended)" },
+          { "value": "wide", "label": "Wide (920px)" },
+          { "value": "full", "label": "Full width" }
+        ],
+        "locales": {
+          "zh-CN": {
+            "label": "正文阅读行宽",
+            "description": "调节编辑器正文、标题与标签行的单行阅读宽度。",
+            "options": {
+              "focus": "紧凑聚焦（640px）",
+              "balanced": "舒适均衡（780px · 推荐）",
+              "wide": "宽松展阅（920px）",
+              "full": "全宽铺开"
+            }
+          }
+        }
+      },
+      {
+        "key": "font_preset",
+        "type": "select",
+        "label": "Typography preset",
+        "description": "Pure local zero-CDN font stacks.",
+        "default": "system",
+        "options": [
+          { "value": "system", "label": "System default" },
+          { "value": "serif", "label": "Editorial serif" },
+          { "value": "relaxed", "label": "Relaxed reading rhythm" }
+        ],
+        "locales": {
+          "zh-CN": {
+            "label": "排版字体方案",
+            "description": "纯本地零外链字体栈：系统默认、经典书刊衬线或宽松长文阅读节奏。",
+            "options": {
+              "system": "系统默认",
+              "serif": "经典书刊衬线（宋体 / Georgia）",
+              "relaxed": "宽松舒适阅读"
+            }
+          }
+        }
+      },
+      {
+        "key": "auto_hide_scrollbar",
+        "type": "boolean",
+        "label": "Auto-hide scrollbars",
+        "description": "Keep scrollbars invisible until hovering the scroll container.",
+        "default": false,
+        "locales": {
+          "zh-CN": {
+            "label": "静默自动隐藏滚动条",
+            "description": "平时保持细窄透明隐藏，仅在鼠标悬停滚动区域时平滑显现。"
+          }
+        }
+      },
+      {
+        "key": "memo_list_style",
+        "type": "select",
+        "label": "Note list style",
+        "description": "Switch between floating glass cards and flat hairline-divided list.",
+        "default": "cards",
+        "options": [
+          { "value": "cards", "label": "Floating glass cards" },
+          { "value": "lines", "label": "Flat hairline list" }
+        ],
+        "locales": {
+          "zh-CN": {
+            "label": "笔记列表样式",
+            "description": "在悬浮玻璃卡片与平铺细线分割的极简列表之间自由切换。",
+            "options": {
+              "cards": "悬浮玻璃卡片",
+              "lines": "平铺细线分割（极简列表）"
+            }
+          }
+        }
+      },
+      {
+        "key": "floating_outline",
+        "type": "boolean",
+        "label": "Floating glass outline",
+        "description": "Show a right-edge tick rail that expands into a glass heading outline on hover.",
+        "default": true,
+        "locales": {
+          "zh-CN": {
+            "label": "悬浮液态玻璃大纲目录",
+            "description": "当正文包含多个标题时，在编辑器右侧显示极简刻度轨，悬停展开玻璃大纲并支持平滑跳转。"
+          }
+        }
+      },
+      {
+        "key": "reading_progress",
+        "type": "boolean",
+        "label": "Reading progress & time pill",
+        "description": "Display a 2px top shimmer progress bar and bottom-right reading time pill.",
+        "default": true,
+        "locales": {
+          "zh-CN": {
+            "label": "阅读进度微光条与时长胶囊",
+            "description": "在编辑器顶部边缘展示 2px 进度微光条，并在右下角实时显示进度百分比与预计时长。"
           }
         }
       }

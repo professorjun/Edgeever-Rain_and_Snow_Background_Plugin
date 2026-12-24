@@ -198,29 +198,71 @@ export function mountBackgroundImportDialog(
     void handleFile(file);
   };
 
+  const probeImageUrl = (url: string, timeoutMs = 8000): Promise<boolean> =>
+    new Promise((resolve) => {
+      if (typeof Image === "undefined") {
+        resolve(true);
+        return;
+      }
+      const probe = new Image();
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        probe.onload = null;
+        probe.onerror = null;
+        resolve(ok);
+      };
+      const timer = setTimeout(() => done(false), timeoutMs);
+      probe.onload = () => done(true);
+      probe.onerror = () => done(false);
+      probe.src = url;
+    });
+
   const onUrlSubmit = (e: Event) => {
     e.preventDefault();
+    if (busy) return;
     const raw = urlInput.value.trim();
     if (!raw) {
       errorMsg = "请输入有效的 http:// 或 https:// 图片地址。";
       render();
       return;
     }
+    let parsed: URL;
     try {
-      const parsed = new URL(raw);
+      parsed = new URL(raw);
       if (!["http:", "https:"].includes(parsed.protocol)) {
         throw new Error("仅支持 HTTP / HTTPS 图片链接。");
       }
-      errorMsg = "";
-      state = { ...state, src: parsed.href, fileName: parsed.hostname };
-      void deps.onUpdateBackground(state).then(() => {
-        deps.context.ui.showNotice("已应用自定义背景链接。");
-        render();
-      });
     } catch {
       errorMsg = "链接格式无效，请输入完整的 https:// 图片 URL。";
       render();
+      return;
     }
+    busy = true;
+    errorMsg = "";
+    render();
+    void (async () => {
+      const prev = state;
+      try {
+        const reachable = await probeImageUrl(parsed.href);
+        if (!reachable) {
+          errorMsg = "图片无法加载或被防盗链拦截，请更换图片链接或改用本地上传。";
+          return;
+        }
+        const next = { ...state, src: parsed.href, fileName: parsed.hostname };
+        await deps.onUpdateBackground(next);
+        state = next;
+        deps.context.ui.showNotice("已应用自定义背景链接。");
+      } catch (err) {
+        state = prev;
+        errorMsg = err instanceof Error ? err.message : "背景链接保存失败，请重试。";
+      } finally {
+        busy = false;
+        render();
+      }
+    })();
   };
 
   const onDimInput = () => {

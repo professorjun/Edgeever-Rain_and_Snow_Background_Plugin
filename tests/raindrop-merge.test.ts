@@ -110,6 +110,25 @@ describe("Raindrop merge physics kernel (original MIT)", () => {
     expect(result.length).toBe(2);
     expect(result.some((d) => d.r < 4)).toBe(true);
   });
+
+  it("merges unsorted colliding drops across x-axis sweep while keeping separated drops intact", () => {
+    const rand = () => 0.9;
+    const farRight = createMergeDrop(600, 200, 3.0, rand);
+    const pairA = createMergeDrop(150, 200, 3.0, rand);
+    const farLeft = createMergeDrop(20, 200, 3.0, rand);
+    const pairB = createMergeDrop(152, 200, 4.0, rand);
+    const result = stepMergeDrops([farRight, pairA, farLeft, pairB], {
+      dt: 0.016,
+      width: 800,
+      height: 600,
+      intensity: "light",
+      maxDrops: 4,
+    }, rand);
+    expect(result.length).toBe(3);
+    const merged = result.find((d) => d.x > 100 && d.x < 200);
+    expect(merged).toBeDefined();
+    expect(merged!.r).toBeCloseTo(5.0, 5);
+  });
 });
 
 describe("RaindropMergeEngine lifecycle & rendering", () => {
@@ -309,7 +328,12 @@ describe("RaindropMergeEngine lifecycle & rendering", () => {
     loadedImgs[1]!.onload?.();
     expect(ctx.scale).toHaveBeenCalledWith(-1, -1);
 
-    // Switching to reducedMotion cancels the running rAF loop
+    // Hidden tab must not schedule an idle rAF loop
+    expect(rafCallbacks.length).toBe(0);
+    // Visible tab starts the rAF loop, and switching to reducedMotion cancels it
+    (doc as unknown as { visibilityState: string }).visibilityState = "visible";
+    engine.update(true, "heavy", "high", false);
+    expect(rafCallbacks.length).toBe(1);
     engine.update(true, "heavy", "high", true);
     expect(cancelRaf).toHaveBeenCalled();
 

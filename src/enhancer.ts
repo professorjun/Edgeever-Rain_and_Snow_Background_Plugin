@@ -23,13 +23,19 @@ export interface GlassOpacityVars {
  * translucent panel fills and blur depth for light & dark themes.
  * Strictly 0% -> fully transparent (alpha 0, blur 0px, no frosted veil).
  */
-export function computeGlassOpacityVars(opacityPercent: number, dark: boolean): GlassOpacityVars {
+export function computeGlassOpacityVars(
+  opacityPercent: number,
+  dark: boolean,
+  oledDark = false,
+): GlassOpacityVars {
   const pct = clamp(Math.round(opacityPercent), 0, 85);
+  const darkBase = oledDark ? "0, 0, 0" : "12, 16, 20";
+  const darkList = oledDark ? "0, 0, 0" : "14, 18, 22";
   if (pct === 0) {
     return {
-      sidebarBg: dark ? "rgba(12, 16, 20, 0.000)" : "rgba(255, 255, 255, 0.000)",
-      listBg: dark ? "rgba(14, 18, 22, 0.000)" : "rgba(255, 255, 255, 0.000)",
-      editorBg: dark ? "rgba(12, 16, 20, 0.000)" : "rgba(252, 253, 254, 0.000)",
+      sidebarBg: dark ? `rgba(${darkBase}, 0.000)` : "rgba(255, 255, 255, 0.000)",
+      listBg: dark ? `rgba(${darkList}, 0.000)` : "rgba(255, 255, 255, 0.000)",
+      editorBg: dark ? `rgba(${darkBase}, 0.000)` : "rgba(252, 253, 254, 0.000)",
       cardActiveBg: dark ? "rgba(255, 255, 255, 0.060)" : "rgba(255, 255, 255, 0.140)",
       blurPx: "0px",
     };
@@ -46,9 +52,9 @@ export function computeGlassOpacityVars(opacityPercent: number, dark: boolean): 
     const editorA = clamp(p + editorBoost, 0.02, 0.90);
     const cardA = clamp(0.06 + p * 0.34, 0.06, 0.36);
     return {
-      sidebarBg: `rgba(12, 16, 20, ${sidebarA.toFixed(3)})`,
-      listBg: `rgba(14, 18, 22, ${listA.toFixed(3)})`,
-      editorBg: `rgba(12, 16, 20, ${editorA.toFixed(3)})`,
+      sidebarBg: `rgba(${darkBase}, ${sidebarA.toFixed(3)})`,
+      listBg: `rgba(${darkList}, ${listA.toFixed(3)})`,
+      editorBg: `rgba(${darkBase}, ${editorA.toFixed(3)})`,
       cardActiveBg: `rgba(255, 255, 255, ${cardA.toFixed(3)})`,
       blurPx: `${blur}px`,
     };
@@ -72,6 +78,7 @@ export type GlassRole = "clear-bar" | "clear-button" | "search" | "tinted-menu" 
 interface ManagedSurface {
   role: GlassRole;
   filterKey: string | null;
+  filterEpoch?: number;
 }
 
 const ROLE_ATTR = "data-ee-lg-role";
@@ -273,11 +280,27 @@ export class EdgeEverGlassEnhancer {
     setAttr("data-ee-lg-rain", this.settings.rainIntensity);
     setAttr("data-ee-lg-fog", this.settings.windowFog);
     setAttr("data-ee-lg-strength", this.settings.refractionStrength);
+    setAttr("data-ee-lg-appearance", this.settings.appearanceMode);
+    setAttr("data-ee-lg-palette", this.settings.materialPalette);
+    setAttr("data-ee-lg-oled", this.settings.oledDark ? "true" : "false");
+    setAttr("data-ee-lg-width", this.settings.readingWidth);
+    setAttr("data-ee-lg-font", this.settings.fontPreset);
+    setAttr("data-ee-lg-hide-scrollbar", this.settings.autoHideScrollbar ? "true" : "false");
+    setAttr("data-ee-lg-list-style", this.settings.memoListStyle);
     setAttr("data-ee-lg-reduced-motion", this.env.reducedMotion ? "true" : "false");
     setAttr("data-ee-lg-reduced-transparency", this.env.reducedTransparency ? "true" : "false");
 
-    const isDark = html.classList.contains("dark");
-    const vars = computeGlassOpacityVars(this.settings.glassOpacity, isDark);
+    const effectiveDark =
+      this.settings.appearanceMode === "dark"
+        ? true
+        : this.settings.appearanceMode === "light"
+          ? false
+          : html.classList.contains("dark");
+    const vars = computeGlassOpacityVars(
+      this.settings.glassOpacity,
+      effectiveDark,
+      effectiveDark && this.settings.oledDark,
+    );
     setVar("--ee-lg-pane-sidebar-bg", vars.sidebarBg);
     setVar("--ee-lg-pane-list-bg", vars.listBg);
     setVar("--ee-lg-pane-editor-bg", vars.editorBg);
@@ -379,8 +402,9 @@ export class EdgeEverGlassEnhancer {
 
     if (!useSvg) {
       if (state.filterKey) {
-        this.registry.release(state.filterKey);
+        this.registry.release(state.filterKey, state.filterEpoch);
         state.filterKey = null;
+        state.filterEpoch = undefined;
       }
       el.style.removeProperty("--ee-lg-filter");
       return;
@@ -396,7 +420,7 @@ export class EdgeEverGlassEnhancer {
     const radius = radiusForRole(state.role, el, width, height);
     const bezel = bezelForRole(state.role, height);
 
-    const { filterId, key } = this.registry.acquire({
+    const { filterId, key, epoch } = this.registry.acquire({
       width,
       height,
       radius,
@@ -406,17 +430,18 @@ export class EdgeEverGlassEnhancer {
       dpr: this.env.dpr,
     });
 
-    if (state.filterKey && state.filterKey !== key) {
-      this.registry.release(state.filterKey);
+    if (state.filterKey && (state.filterKey !== key || state.filterEpoch !== epoch)) {
+      this.registry.release(state.filterKey, state.filterEpoch);
     }
     state.filterKey = key;
+    state.filterEpoch = epoch;
     el.style.setProperty("--ee-lg-filter", `url(#${filterId})`);
   }
 
   private unmanage(el: HTMLElement): void {
     const state = this.managed.get(el);
     if (!state) return;
-    if (state.filterKey) this.registry.release(state.filterKey);
+    if (state.filterKey) this.registry.release(state.filterKey, state.filterEpoch);
     this.resizeObserver?.unobserve(el);
     el.removeAttribute(ROLE_ATTR);
     el.removeAttribute(TACTILE_ATTR);

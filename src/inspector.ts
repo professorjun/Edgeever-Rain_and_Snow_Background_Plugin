@@ -4,6 +4,7 @@
  * glass condensation fog, transparency clarity, and clear SVG vs. frost refraction.
  */
 
+import { mountBackgroundImportDialog } from "./background-dialog";
 import type { EdgeEverGlassEnhancer } from "./enhancer";
 import { clamp } from "./optics";
 import {
@@ -26,6 +27,8 @@ export interface InspectorDeps {
   onPatchSettings: (patch: Partial<LiquidGlassSettings>) => Promise<void>;
   onPreviewOpacity: (opacity: number) => void;
   onOpenBackgroundWindow: () => void;
+  onUpdateBackground?: (next: CustomBackgroundConfig) => Promise<void>;
+  onPreviewBackground?: (next: CustomBackgroundConfig) => void;
   onTriggerScan: (target: HTMLElement | null) => void;
   subscribe?: (onUpdate: () => void) => () => void;
 }
@@ -84,6 +87,12 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
         <div class="ee-lg-inspector__badges" data-role="badges"></div>
       </header>
 
+      <div class="ee-lg-studio-tabs" role="tablist" aria-label="液态玻璃设置分页">
+        <button type="button" role="tab" class="ee-lg-studio-tab" data-studio-tab="appearance" aria-selected="true">外观与雨雪</button>
+        <button type="button" role="tab" class="ee-lg-studio-tab" data-studio-tab="background" aria-selected="false">背景图片</button>
+      </div>
+
+      <div data-studio-pane="appearance">
       <div class="ee-lg-inspector__toolbar">
         <div class="ee-lg-control-row">
           <span class="ee-lg-control-label">天气模式</span>
@@ -103,7 +112,7 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
         <div class="ee-lg-control-row">
           <span class="ee-lg-control-label">自定义背景</span>
           <button type="button" class="ee-lg-btn-solid" data-action="open-bg-window">
-            导入 / 管理背景图片…
+            切换至背景图片…
           </button>
           <span class="ee-lg-slider-hint" data-role="bg-status"></span>
           <span class="ee-lg-control-label">玻璃凝雾</span>
@@ -138,6 +147,8 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
           </div>
         </div>
 
+      <details class="ee-lg-advanced">
+        <summary>高级光学调试（开发预览）</summary>
         <div class="ee-lg-control-row">
           <span class="ee-lg-control-label">光学对比</span>
           <div class="ee-lg-seg" role="group" aria-label="同位置折射对比">
@@ -149,8 +160,6 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
             <button type="button" class="ee-lg-seg__btn" data-action="stage-light">阴雨银灰网格</button>
           </div>
         </div>
-      </div>
-
       <section class="ee-lg-stage" data-scene="${stageTone}" aria-label="无色液态玻璃折射验证画布">
         <div class="ee-lg-stage__backdrop" aria-hidden="true"></div>
 
@@ -192,6 +201,9 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
           </nav>
         </div>
       </section>
+      </details>
+      </div>
+      <div data-studio-pane="background" hidden></div>
     </div>
   `;
 
@@ -205,28 +217,44 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
   const tabButtons = Array.from(container.querySelectorAll<HTMLButtonElement>(".ee-lg-demo-bar__tab"));
   const surfaceEls = Array.from(container.querySelectorAll<HTMLElement>("[data-ee-lg-surface]"));
 
+  const appearancePane = container.querySelector<HTMLElement>('[data-studio-pane="appearance"]')!;
+  const backgroundPane = container.querySelector<HTMLElement>('[data-studio-pane="background"]')!;
+  const studioTabs = Array.from(container.querySelectorAll<HTMLButtonElement>("[data-studio-tab]"));
+  let disposeBgDialog: (() => void) | null = null;
+  let activeStudioTab: "appearance" | "background" = "appearance";
+
+  const setStudioTab = (tab: "appearance" | "background") => {
+    activeStudioTab = tab;
+    appearancePane.hidden = tab !== "appearance";
+    backgroundPane.hidden = tab !== "background";
+    studioTabs.forEach((t) => {
+      t.setAttribute("aria-selected", String(t.dataset.studioTab === tab));
+    });
+    if (tab === "background" && !disposeBgDialog && deps.onUpdateBackground && deps.onPreviewBackground) {
+      disposeBgDialog = mountBackgroundImportDialog(backgroundPane, {
+        context: deps.context,
+        getBackground: deps.getBackground,
+        onUpdateBackground: deps.onUpdateBackground,
+        onPreviewBackground: deps.onPreviewBackground,
+      });
+    }
+  };
+
   const renderState = () => {
     current = deps.getSettings();
-    const live = deps.enhancer.getStats();
+    previewMode = current.surfaceMode;
     const weatherTag =
       current.weatherMode === "snow"
-        ? "WebGL 3D 雪景"
+        ? "3D 雪景"
         : current.weatherMode === "rain"
-          ? "WebGL 真实雨窗"
+          ? "真实雨窗"
           : current.weatherMode === "merge"
-            ? "Canvas 2D 水珠融合"
-            : "干燥清透玻璃";
-    const engineLabel =
-      live.engine === "svg"
-        ? `${weatherTag} + SVG 折射`
-        : live.engine === "opaque"
-          ? "减少透明度（实色）"
-          : `${weatherTag} + 磨砂`;
+            ? "水珠融合"
+            : "干燥玻璃";
 
     badgesEl.innerHTML = `
-      <span class="ee-lg-badge">${engineLabel}</span>
-      <span class="ee-lg-badge">玻璃控件：${live.managedCount}</span>
-      <span class="ee-lg-badge">复用滤镜：${live.activeFilters}</span>
+      <span class="ee-lg-badge">${weatherTag}</span>
+      <span class="ee-lg-badge">透明度：${current.glassOpacity}%</span>
     `;
 
     stageEl.setAttribute("data-scene", stageTone);
@@ -239,12 +267,22 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
     });
 
     const bg = deps.getBackground();
-    bgStatusEl.textContent = bg.src ? `已导入：${bg.fileName || "自定义图片"}` : "当前无背景（纯净素底）";
+    const isDry = current.weatherMode === "dry";
+    const fogApplies = current.weatherMode === "rain" || current.weatherMode === "merge";
+    bgStatusEl.textContent = bg.src
+      ? `已导入：${bg.fileName || "自定义图片"}`
+      : fogApplies
+        ? "当前无背景（导入图片后可体验折射效果）"
+        : "当前无背景（纯净素底）";
 
     container.querySelectorAll<HTMLButtonElement>("[data-rain-pick]").forEach((btn) => {
+      btn.disabled = isDry;
+      btn.setAttribute("aria-disabled", String(isDry));
       btn.setAttribute("aria-pressed", String(btn.dataset.rainPick === current.rainIntensity));
     });
     container.querySelectorAll<HTMLButtonElement>("[data-fog-pick]").forEach((btn) => {
+      btn.disabled = !fogApplies;
+      btn.setAttribute("aria-disabled", String(!fogApplies));
       btn.setAttribute("aria-pressed", String(btn.dataset.fogPick === current.windowFog));
     });
     container.querySelectorAll<HTMLButtonElement>("[data-clarity-pick]").forEach((btn) => {
@@ -268,7 +306,7 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
       .querySelector('[data-action="stage-light"]')
       ?.setAttribute("aria-pressed", String(stageTone === "light"));
 
-    deps.enhancer.scan();
+    if (activeStudioTab === "appearance") deps.enhancer.scan();
   };
 
   const setActiveTab = (index: number, focus = false) => {
@@ -379,6 +417,11 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
       return;
     }
 
+    if (btn.dataset.studioTab === "appearance" || btn.dataset.studioTab === "background") {
+      setStudioTab(btn.dataset.studioTab);
+      return;
+    }
+
     const action = btn.dataset.action;
     if (action === "mode-clear") {
       previewMode = "clear";
@@ -393,7 +436,11 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
       stageTone = "light";
       renderState();
     } else if (action === "open-bg-window") {
-      deps.onOpenBackgroundWindow();
+      if (deps.onUpdateBackground && deps.onPreviewBackground) {
+        setStudioTab("background");
+      } else {
+        deps.onOpenBackgroundWindow();
+      }
     } else if (action === "run-scan") {
       deps.onTriggerScan(stageEl);
     } else if (btn.dataset.tabIndex !== undefined) {
@@ -430,6 +477,8 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
 
   return () => {
     unsubscribeExternal?.();
+    disposeBgDialog?.();
+    disposeBgDialog = null;
     opacityInput.removeEventListener("input", onOpacityInput);
     opacityInput.removeEventListener("change", onOpacityChange);
     barEl.removeEventListener("pointerdown", onBarPointerDown);

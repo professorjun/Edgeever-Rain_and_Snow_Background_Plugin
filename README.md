@@ -1,4 +1,4 @@
-# EdgeEver 液态玻璃外观插件（v3.7）
+# EdgeEver 液态玻璃外观插件（v3.8）
 
 严格遵循 [EdgeEver 官方插件开发规范](https://github.com/tianma-if/edgeever/blob/main/docs/plugin-development.zh-CN.md) 与 [StyleKit「液态玻璃（liquid-glass）」光学规范](https://www.stylekit.top/api/design/liquid-glass/design.md?locale=zh) 的纯净无色玻璃质感，支持在 EdgeEver 插件市场直接填入 GitHub 链接一键下载运行。
 
@@ -16,7 +16,7 @@
   - 三栏支持 0%（严格全透明、`0px` 模糊）到 85% 连续透明度微调，同时加深侧栏与笔记列表字色确保高对比清晰易读；滑条仅置于光学工坊与插件设置页，工作区零常驻悬浮条。
 - **Chromium 实时 SVG 曲面折射与弹性物理**
   - 悬浮胶囊导航、搜索框、新建笔记、AI 悬浮按钮与 Radix 菜单通过真实 Snell 9-slice 位移贴图驱动 `backdrop-filter: url(#ee-lg-f-...)`，配 1px 随指针定向高光与弹性回弹。
-- **内置「雨雪窗光学工坊」**：支持一键切换 3D 景深雪景 / 真实雨窗 / 干燥玻璃、调节雨雪密度、玻璃凝雾、0%–85% 透明度滑条，并一键打开「导入背景图片」窗口。
+- **内置「液态玻璃工坊」**：单弹窗双 Tab 整合「外观与雨雪」与「背景图片」，支持一键切换 3D 景深雪景 / 真实雨窗 / 水珠融合 / 干燥玻璃、调节雨雪密度、玻璃凝雾与 0%–85% 透明度滑条，高级光学调试台默认折叠。
 
 ## 安装与使用
 

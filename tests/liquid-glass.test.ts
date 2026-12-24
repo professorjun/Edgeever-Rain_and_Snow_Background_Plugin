@@ -144,7 +144,7 @@ describe("EdgeEver Plugin API v2 manifest & pure achromatic glass styles contrac
     expect(manifest.apiVersion).toBe("2");
     expect(manifest.settingsUi).toBe("host");
     expect(manifest.entry).toBe("./main.js");
-    expect(manifest.version).toBe("3.7.1");
+    expect(manifest.version).toBe("3.8.0");
     expect(manifest.author).toBe("LWY");
 
     const allowedPermissions = new Set([
@@ -164,8 +164,10 @@ describe("EdgeEver Plugin API v2 manifest & pure achromatic glass styles contrac
     expect(keys).toContain("weather_mode");
     expect(keys).toContain("rain_intensity");
     expect(keys).toContain("window_fog");
-    expect(keys).toContain("glass_clarity");
+    expect(keys).not.toContain("glass_clarity");
+    expect(keys).not.toContain("desktop_window_material");
     expect(keys).toContain("glass_opacity");
+    expect(keys).toContain("desktop_material_mode");
 
     const opacityField = manifest.settings.fields.find((f: { key: string }) => f.key === "glass_opacity");
     expect(opacityField.type).toBe("number");
@@ -205,6 +207,12 @@ describe("EdgeEver Plugin API v2 manifest & pure achromatic glass styles contrac
     const enhancerSource = readFileSync(path.join(rootDir, "src", "enhancer.ts"), "utf8");
     expect(enhancerSource).toContain('setVar("--workspace-canvas", "transparent")');
     const indexSource = readFileSync(path.join(rootDir, "src", "index.ts"), "utf8");
+    expect(indexSource).not.toContain("__eeLgPluginBridge");
+
+    const pkg = JSON.parse(readFileSync(path.join(rootDir, "package.json"), "utf8"));
+    expect(pkg.devDependencies?.esbuild).toBeTruthy();
+    expect(pkg.devDependencies?.typescript).toBeTruthy();
+    expect(pkg.devDependencies?.vitest).toBeTruthy();
     expect(indexSource).toContain("visibilitychange");
     expect(indexSource).toContain("reassertTransparency");
     expect(indexSource).toContain("settingsLoadSeq");

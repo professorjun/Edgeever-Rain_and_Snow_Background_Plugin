@@ -1,5 +1,5 @@
 /**
- * EdgeEver Liquid Glass Appearance Plugin v3.3
+ * EdgeEver Liquid Glass Appearance Plugin v3.7
  * - Zero fake procedural backdrop: clean neutral surface by default
  * - Dedicated "Import Background Image" window (local upload/drop or image URL)
  * - Transparent WebGL 3D depth-of-field snowfall & real raindrop refraction over user image
@@ -18,18 +18,24 @@ import { mountOpticalInspector } from "./inspector";
 import { clamp } from "./optics";
 import { RainWindowGL } from "./rain-glass-gl";
 import { RaindropMergeEngine } from "./raindrop-merge-engine";
+import { ReadingEnhancer } from "./reading-enhancer";
 import { OpticalScanController } from "./scan-effect";
 import {
   CLARITY_OPACITY_PRESETS,
   DEFAULT_SETTINGS,
   parseGlassOpacity,
+  type AppearanceMode,
   type CustomBackgroundConfig,
   type DesktopMaterialMode,
   type EdgeEverPlugin,
+  type FontPreset,
   type GlassClarity,
   type LiquidGlassSettings,
+  type MaterialPalette,
+  type MemoListStyle,
   type PluginContext,
   type RainIntensity,
+  type ReadingWidth,
   type RefractionStrength,
   type SurfaceMode,
   type WeatherMode,
@@ -78,6 +84,15 @@ async function loadSettings(context: PluginContext): Promise<LiquidGlassSettings
     opticalScan,
     desktopWindowMaterial,
     desktopMaterialMode,
+    appearanceMode,
+    materialPalette,
+    oledDark,
+    readingWidth,
+    fontPreset,
+    autoHideScrollbar,
+    memoListStyle,
+    floatingOutline,
+    readingProgress,
   ] = await Promise.all([
     context.settings.get("surface_mode").catch(() => null),
     context.settings.get("refraction_strength").catch(() => null),
@@ -89,6 +104,15 @@ async function loadSettings(context: PluginContext): Promise<LiquidGlassSettings
     context.settings.get("optical_scan").catch(() => null),
     context.settings.get("desktop_window_material").catch(() => null),
     context.settings.get("desktop_material_mode").catch(() => null),
+    context.settings.get("appearance_mode").catch(() => null),
+    context.settings.get("material_palette").catch(() => null),
+    context.settings.get("oled_dark").catch(() => null),
+    context.settings.get("reading_width").catch(() => null),
+    context.settings.get("font_preset").catch(() => null),
+    context.settings.get("auto_hide_scrollbar").catch(() => null),
+    context.settings.get("memo_list_style").catch(() => null),
+    context.settings.get("floating_outline").catch(() => null),
+    context.settings.get("reading_progress").catch(() => null),
   ]);
 
   const resolvedClarity: GlassClarity =
@@ -100,6 +124,15 @@ async function loadSettings(context: PluginContext): Promise<LiquidGlassSettings
     glassOpacity,
     CLARITY_OPACITY_PRESETS[resolvedClarity],
   );
+
+  const resolvedMaterialMode: DesktopMaterialMode =
+    desktopMaterialMode === "mica" ||
+    desktopMaterialMode === "glass" ||
+    desktopMaterialMode === "none"
+      ? (desktopMaterialMode as DesktopMaterialMode)
+      : desktopWindowMaterial === false
+        ? "none"
+        : DEFAULT_SETTINGS.desktopMaterialMode;
 
   return {
     surfaceMode:
@@ -133,16 +166,42 @@ async function loadSettings(context: PluginContext): Promise<LiquidGlassSettings
         ? (windowFog as WindowFog)
         : DEFAULT_SETTINGS.windowFog,
     opticalScan: typeof opticalScan === "boolean" ? opticalScan : DEFAULT_SETTINGS.opticalScan,
-    desktopWindowMaterial:
-      typeof desktopWindowMaterial === "boolean"
-        ? desktopWindowMaterial
-        : DEFAULT_SETTINGS.desktopWindowMaterial,
-    desktopMaterialMode:
-      desktopMaterialMode === "mica" ||
-      desktopMaterialMode === "glass" ||
-      desktopMaterialMode === "none"
-        ? (desktopMaterialMode as DesktopMaterialMode)
-        : DEFAULT_SETTINGS.desktopMaterialMode,
+    desktopWindowMaterial: resolvedMaterialMode !== "none",
+    desktopMaterialMode: resolvedMaterialMode,
+    appearanceMode:
+      appearanceMode === "auto" || appearanceMode === "light" || appearanceMode === "dark"
+        ? (appearanceMode as AppearanceMode)
+        : DEFAULT_SETTINGS.appearanceMode,
+    materialPalette:
+      materialPalette === "marble" ||
+      materialPalette === "champagne" ||
+      materialPalette === "slate"
+        ? (materialPalette as MaterialPalette)
+        : DEFAULT_SETTINGS.materialPalette,
+    oledDark: typeof oledDark === "boolean" ? oledDark : DEFAULT_SETTINGS.oledDark,
+    readingWidth:
+      readingWidth === "focus" ||
+      readingWidth === "balanced" ||
+      readingWidth === "wide" ||
+      readingWidth === "full"
+        ? (readingWidth as ReadingWidth)
+        : DEFAULT_SETTINGS.readingWidth,
+    fontPreset:
+      fontPreset === "system" || fontPreset === "serif" || fontPreset === "relaxed"
+        ? (fontPreset as FontPreset)
+        : DEFAULT_SETTINGS.fontPreset,
+    autoHideScrollbar:
+      typeof autoHideScrollbar === "boolean"
+        ? autoHideScrollbar
+        : DEFAULT_SETTINGS.autoHideScrollbar,
+    memoListStyle:
+      memoListStyle === "cards" || memoListStyle === "lines"
+        ? (memoListStyle as MemoListStyle)
+        : DEFAULT_SETTINGS.memoListStyle,
+    floatingOutline:
+      typeof floatingOutline === "boolean" ? floatingOutline : DEFAULT_SETTINGS.floatingOutline,
+    readingProgress:
+      typeof readingProgress === "boolean" ? readingProgress : DEFAULT_SETTINGS.readingProgress,
   };
 }
 
@@ -185,35 +244,50 @@ const plugin: EdgeEverPlugin = {
       settings.windowFog,
       env.reducedMotion,
     );
-    mergeEngine.start();
-    mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+    if (settings.weatherMode === "merge") {
+      mergeEngine.start();
+      mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+    }
 
     const enhancer = new EdgeEverGlassEnhancer(document, settings, env, (overlayEl) => {
       if (settings.opticalScan) scanCtrl.triggerOnElement(overlayEl);
     });
     enhancer.start();
 
+    const readingEnhancer = new ReadingEnhancer(
+      document,
+      settings.floatingOutline,
+      settings.readingProgress,
+    );
+    readingEnhancer.start();
+
     let desktopMaterialApplied: string | null = null;
+    let cachedSupportsMaterial: boolean | null = null;
+    let matReqSeq = 0;
     let lastReassertTs = 0;
     const syncDesktopWindowMaterial = async (force = false) => {
       if (!context.ui.window) return;
+      if (cachedSupportsMaterial === false) return;
       const desired: DesktopMaterialMode =
-        !settings.desktopWindowMaterial || env.reducedTransparency
-          ? "none"
-          : settings.desktopMaterialMode;
+        env.reducedTransparency ? "none" : settings.desktopMaterialMode;
       if (!force && desktopMaterialApplied === desired) return;
+      const reqSeq = ++matReqSeq;
       try {
-        const caps = await context.ui.window.getCapabilities();
-        if (!caps.supportsMaterial) return;
+        if (cachedSupportsMaterial === null) {
+          const caps = await context.ui.window.getCapabilities();
+          if (reqSeq !== matReqSeq) return;
+          cachedSupportsMaterial = Boolean(caps.supportsMaterial);
+          if (!cachedSupportsMaterial) return;
+        }
         if (desired !== "none") {
           const res = await context.ui.window.setMaterial({
             material: desired,
             transparentBackground: true,
           });
-          desktopMaterialApplied = res.applied ? desired : "none";
+          if (reqSeq === matReqSeq) desktopMaterialApplied = res.applied ? desired : "none";
         } else {
           await context.ui.window.setMaterial({ material: "none", transparentBackground: false });
-          desktopMaterialApplied = "none";
+          if (reqSeq === matReqSeq) desktopMaterialApplied = "none";
         }
       } catch {
         // Web host or runtime without native window material bridge.
@@ -222,16 +296,8 @@ const plugin: EdgeEverPlugin = {
 
     void syncDesktopWindowMaterial(true);
 
-    const opacitySubscribers = new Set<(opacity: number) => void>();
     const uiSubscribers = new Set<() => void>();
-    const notifyOpacity = () => {
-      for (const fn of opacitySubscribers) {
-        try {
-          fn(settings.glassOpacity);
-        } catch {
-          // Ignore subscriber errors
-        }
-      }
+    const notifyUi = () => {
       for (const fn of uiSubscribers) {
         try {
           fn();
@@ -251,11 +317,17 @@ const plugin: EdgeEverPlugin = {
         settings.windowFog,
         env.reducedMotion,
       );
-      mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
-      mergeEngine.update(isMerge, settings.rainIntensity, settings.windowFog, env.reducedMotion);
+      if (isMerge) {
+        mergeEngine.start();
+        mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+        mergeEngine.update(true, settings.rainIntensity, settings.windowFog, env.reducedMotion);
+      } else {
+        mergeEngine.dispose();
+      }
       enhancer.update(settings, env);
+      readingEnhancer.update(settings.floatingOutline, settings.readingProgress);
       scanCtrl.update(settings.opticalScan, env.reducedMotion);
-      notifyOpacity();
+      notifyUi();
       void syncDesktopWindowMaterial();
     };
 
@@ -263,8 +335,10 @@ const plugin: EdgeEverPlugin = {
       customBg = next;
       bgLayer.update(customBg);
       rainWindow.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
-      mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
-      notifyOpacity();
+      if (settings.weatherMode === "merge") {
+        mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+      }
+      notifyUi();
     };
 
     let settingsLoadSeq = 0;
@@ -282,6 +356,15 @@ const plugin: EdgeEverPlugin = {
         ["opticalScan", "optical_scan"],
         ["desktopWindowMaterial", "desktop_window_material"],
         ["desktopMaterialMode", "desktop_material_mode"],
+        ["appearanceMode", "appearance_mode"],
+        ["materialPalette", "material_palette"],
+        ["oledDark", "oled_dark"],
+        ["readingWidth", "reading_width"],
+        ["fontPreset", "font_preset"],
+        ["autoHideScrollbar", "auto_hide_scrollbar"],
+        ["memoListStyle", "memo_list_style"],
+        ["floatingOutline", "floating_outline"],
+        ["readingProgress", "reading_progress"],
       ];
       settingsLoadSeq++;
       settings = { ...settings, ...patch };
@@ -340,12 +423,13 @@ const plugin: EdgeEverPlugin = {
         bgLayer.reassert();
         enhancer.reassert();
         rainWindow.resume();
-        mergeEngine.resume();
+        if (settings.weatherMode === "merge") {
+          mergeEngine.resume();
+        }
         if (forceDesktopMaterial) {
           const html = document.documentElement;
           const shouldHaveNativeTransparent =
-            Boolean(settings.desktopWindowMaterial && !env.reducedTransparency) &&
-            html.getAttribute("data-ee-lg-desktop-shell") !== "true";
+            settings.desktopMaterialMode !== "none" && !env.reducedTransparency;
           const alreadyTransparent =
             html.getAttribute("data-edgeever-window-transparent") === "true";
           // Only re-call host setMaterial when the transparent flag was actually dropped,
@@ -380,6 +464,7 @@ const plugin: EdgeEverPlugin = {
       window.addEventListener("pageshow", onPageShow);
     }
 
+    let lastIsDark = document.documentElement.classList.contains("dark");
     const darkObserver =
       typeof MutationObserver !== "undefined"
         ? new MutationObserver((records) => {
@@ -387,7 +472,11 @@ const plugin: EdgeEverPlugin = {
             const html = document.documentElement;
             const classChanged = records.some((r) => r.attributeName === "class");
             if (classChanged) {
-              applyAll();
+              const nextIsDark = html.classList.contains("dark");
+              if (nextIsDark !== lastIsDark) {
+                lastIsDark = nextIsDark;
+                applyAll();
+              }
               return;
             }
             const curCanvas = html.style.getPropertyValue("--workspace-canvas").trim();
@@ -412,8 +501,11 @@ const plugin: EdgeEverPlugin = {
           getBackground: () => customBg,
           onPreviewBackground: (next) => applyBackground(next),
           onUpdateBackground: async (next) => {
-            applyBackground(next);
+            const prev = customBg;
             await saveCustomBackground(context, next);
+            if (prev.src !== next.src || prev.fit !== next.fit || prev.dim !== next.dim || prev.fileName !== next.fileName) {
+              applyBackground(next);
+            }
           },
         });
       },
@@ -434,10 +526,14 @@ const plugin: EdgeEverPlugin = {
           onPreviewOpacity: (opacity) => {
             settings = { ...settings, glassOpacity: clamp(Math.round(opacity), 0, 85) };
             enhancer.update(settings, env);
-            notifyOpacity();
           },
           onOpenBackgroundWindow: () => {
             void context.ui.panels.open(BACKGROUND_PANEL_ID);
+          },
+          onPreviewBackground: (next) => applyBackground(next),
+          onUpdateBackground: async (next) => {
+            await saveCustomBackground(context, next);
+            applyBackground(next);
           },
           onTriggerScan: (el) => {
             scanCtrl.update(true, env.reducedMotion);
@@ -465,7 +561,7 @@ const plugin: EdgeEverPlugin = {
 
     const disposeToggleWeatherCmd = context.commands.register({
       id: "cycle-weather-mode",
-      title: "切换天气特效（3D 雪景 / 真实雨窗 / 水珠融合 / 干燥玻璃）",
+      title: "切换玻璃天气模式",
       run: async () => {
         const order: WeatherMode[] = ["snow", "rain", "merge", "dry"];
         const next = order[(order.indexOf(settings.weatherMode) + 1) % order.length]!;
@@ -484,7 +580,7 @@ const plugin: EdgeEverPlugin = {
     try {
       const reg = context.ui.sidebar?.registerItem?.({
         id: "liquid-glass-studio",
-        label: "液态玻璃 · 透明与雨雪",
+        label: "液态玻璃",
         icon: "sparkles",
         onClick: () => context.ui.panels.open(INSPECTOR_PANEL_ID),
       });
@@ -497,38 +593,12 @@ const plugin: EdgeEverPlugin = {
       // Host without sidebar item registration API
     }
 
-    const pluginBridge = {
-      openInspector: () => context.ui.panels.open(INSPECTOR_PANEL_ID),
-      openBackground: () => context.ui.panels.open(BACKGROUND_PANEL_ID),
-      getOpacity: () => settings.glassOpacity,
-      previewOpacity: (opacity: number) => {
-        settings = { ...settings, glassOpacity: clamp(Math.round(opacity), 0, 85) };
-        enhancer.update(settings, env);
-        notifyOpacity();
-      },
-      setOpacity: (opacity: number) =>
-        patchSettings({ glassOpacity: clamp(Math.round(opacity), 0, 85) }),
-      reassert: () => reassertTransparency(true),
-      onOpacityChange: (fn: (opacity: number) => void) => {
-        opacitySubscribers.add(fn);
-        return () => opacitySubscribers.delete(fn);
-      },
-    };
-    if (typeof window !== "undefined") {
-      (window as unknown as Record<string, unknown>).__eeLgPluginBridge = pluginBridge;
-    }
-
     const cleanup = () => {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       if (typeof window !== "undefined") {
         window.removeEventListener("focus", onWindowFocus);
         window.removeEventListener("pageshow", onPageShow);
-        const winRec = window as unknown as Record<string, unknown>;
-        if (winRec.__eeLgPluginBridge === pluginBridge) {
-          delete winRec.__eeLgPluginBridge;
-        }
       }
-      opacitySubscribers.clear();
       uiSubscribers.clear();
       disposeSidebarItem?.();
       darkObserver?.disconnect();
@@ -541,6 +611,7 @@ const plugin: EdgeEverPlugin = {
       disposeInspectorCmd();
       disposeToggleWeatherCmd();
       scanCtrl.dispose();
+      readingEnhancer.dispose();
       enhancer.dispose();
       rainWindow.dispose();
       mergeEngine.dispose();

@@ -162,15 +162,18 @@ export function stepMergeDrops(
 
   for (const trail of spawnedTrails) next.push(trail);
 
-  // 3. Pairwise collision detection & area-conserving merging
+  // 3. Sweep-and-prune collision detection & area-conserving merging (sorted by x)
+  next.sort((u, v) => u.x - v.x);
   const removed = new Uint8Array(next.length);
   for (let i = 0; i < next.length; i++) {
     if (removed[i]) continue;
     let a = next[i]!;
+    const maxReach = a.r + MAX_DROP_RADIUS;
     for (let j = i + 1; j < next.length; j++) {
       if (removed[j]) continue;
       const b = next[j]!;
-      const dx = a.x - b.x;
+      const dx = b.x - a.x;
+      if (dx > maxReach) break;
       const dy = a.y - b.y;
       const minDist = (a.r + b.r) * 0.88;
       if (dx * dx + dy * dy <= minDist * minDist) {
@@ -213,6 +216,7 @@ export class RaindropMergeEngine {
 
   private rafId = 0;
   private lastTs = 0;
+  private lastDrawTs = 0;
   private width = 1280;
   private height = 720;
   private dpr = 1;
@@ -430,7 +434,12 @@ export class RaindropMergeEngine {
   }
 
   private isAnimated(): boolean {
-    return this.active && this.intensity !== "off" && !this.reducedMotion;
+    return (
+      this.active &&
+      this.intensity !== "off" &&
+      !this.reducedMotion &&
+      this.doc.visibilityState !== "hidden"
+    );
   }
 
   private syncLoop(): void {
@@ -453,9 +462,11 @@ export class RaindropMergeEngine {
         this.rafId = 0;
         return;
       }
-      const dt = Math.min(0.05, Math.max(0.004, (now - this.lastTs) / 1000));
-      this.lastTs = now;
-      if (this.doc.visibilityState !== "hidden") {
+      // Cap Canvas 2D merge loop to ~30fps to cut GC & CPU churn on high-refresh screens
+      if (now - this.lastDrawTs >= 33) {
+        const dt = Math.min(0.05, Math.max(0.004, (now - this.lastTs) / 1000));
+        this.lastTs = now;
+        this.lastDrawTs = now;
         this.drops = stepMergeDrops(this.drops, {
           dt,
           width: this.width,

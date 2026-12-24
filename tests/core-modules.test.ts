@@ -287,9 +287,11 @@ describe("src/background-manager.ts persistence & layer", () => {
       },
     });
     const cfg = { src: "data:image/png;base64,AAAA", fit: "cover" as const, dim: 15, fileName: "x.png" };
+    ls.setItem("ee_lg_custom_background_v1", JSON.stringify({ ...cfg, fileName: "stale.png" }));
     await saveCustomBackground(ctxOk, cfg);
     expect(primaryMap.size).toBe(1);
-    expect(ls.getItem("ee_lg_custom_background_v1")).toContain("x.png");
+    // Primary write clears legacy localStorage fallback so stale images cannot resurrect.
+    expect(ls.getItem("ee_lg_custom_background_v1")).toBeNull();
 
     await saveCustomBackground(ctxOk, DEFAULT_CUSTOM_BG);
     expect(primaryMap.size).toBe(0);
@@ -622,7 +624,7 @@ describe("compressImageFileToDataUrl behavior", () => {
 
     encodeCalls.length = 0;
     ctxAvailable = false;
-    expect(await compressImageFileToDataUrl(fakeFile)).toBe("data:image/png;base64,RAW");
+    await expect(compressImageFileToDataUrl(fakeFile)).rejects.toThrow("无法压缩该图片");
     expect(encodeCalls.length).toBe(0);
 
     imgMode = "zero";

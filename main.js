@@ -345,6 +345,12 @@ async function saveCustomBackground(context, config) {
       if (normalized.src) await context.storage.set(STORAGE_KEY, normalized);
       else await context.storage.remove(STORAGE_KEY);
       storedPrimary = true;
+      if (typeof localStorage !== "undefined") {
+        try {
+          localStorage.removeItem(FALLBACK_LS_KEY);
+        } catch {
+        }
+      }
     } catch {
       try {
         await context.storage.remove(STORAGE_KEY);
@@ -352,7 +358,7 @@ async function saveCustomBackground(context, config) {
       }
     }
   }
-  if (typeof localStorage !== "undefined") {
+  if (!storedPrimary && typeof localStorage !== "undefined") {
     try {
       if (normalized.src) localStorage.setItem(FALLBACK_LS_KEY, JSON.stringify(normalized));
       else localStorage.removeItem(FALLBACK_LS_KEY);
@@ -400,12 +406,20 @@ function compressImageFileToDataUrl(file, maxDimension = 2048) {
           [Math.min(safeMax, 1440), 0.78],
           [Math.min(safeMax, 1080), 0.7]
         ];
-        let best = dataUrl;
+        let best = null;
         for (const [limit, q] of steps) {
           const encoded = encodeAt(limit, q);
           if (encoded === null) break;
           best = encoded;
           if (best.length <= MAX_DATA_URL_CHARS) break;
+        }
+        if (!best) {
+          reject(new Error("\u5F53\u524D\u6D4F\u89C8\u5668\u65E0\u6CD5\u538B\u7F29\u8BE5\u56FE\u7247\uFF0C\u8BF7\u6362\u4E00\u5F20\u8F83\u5C0F\u7684\u56FE\u7247\u6216\u6539\u7528\u56FE\u7247\u94FE\u63A5\u3002"));
+          return;
+        }
+        if (best.length > MAX_DATA_URL_CHARS) {
+          reject(new Error("\u56FE\u7247\u538B\u7F29\u540E\u4ECD\u8D85\u51FA\u672C\u5730\u5B58\u50A8\u4E0A\u9650\uFF0C\u8BF7\u6362\u4E00\u5F20\u66F4\u5C0F\u7684\u56FE\u7247\u6216\u6539\u7528\u56FE\u7247\u94FE\u63A5\u3002"));
+          return;
         }
         resolve(best);
       };
@@ -643,29 +657,69 @@ function mountBackgroundImportDialog(container, deps) {
     const file = e.dataTransfer?.files?.[0];
     void handleFile(file);
   };
+  const probeImageUrl = (url, timeoutMs = 8e3) => new Promise((resolve) => {
+    if (typeof Image === "undefined") {
+      resolve(true);
+      return;
+    }
+    const probe = new Image();
+    let settled = false;
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      probe.onload = null;
+      probe.onerror = null;
+      resolve(ok);
+    };
+    const timer = setTimeout(() => done(false), timeoutMs);
+    probe.onload = () => done(true);
+    probe.onerror = () => done(false);
+    probe.src = url;
+  });
   const onUrlSubmit = (e) => {
     e.preventDefault();
+    if (busy) return;
     const raw = urlInput.value.trim();
     if (!raw) {
       errorMsg = "\u8BF7\u8F93\u5165\u6709\u6548\u7684 http:// \u6216 https:// \u56FE\u7247\u5730\u5740\u3002";
       render();
       return;
     }
+    let parsed;
     try {
-      const parsed = new URL(raw);
+      parsed = new URL(raw);
       if (!["http:", "https:"].includes(parsed.protocol)) {
         throw new Error("\u4EC5\u652F\u6301 HTTP / HTTPS \u56FE\u7247\u94FE\u63A5\u3002");
       }
-      errorMsg = "";
-      state = { ...state, src: parsed.href, fileName: parsed.hostname };
-      void deps.onUpdateBackground(state).then(() => {
-        deps.context.ui.showNotice("\u5DF2\u5E94\u7528\u81EA\u5B9A\u4E49\u80CC\u666F\u94FE\u63A5\u3002");
-        render();
-      });
     } catch {
       errorMsg = "\u94FE\u63A5\u683C\u5F0F\u65E0\u6548\uFF0C\u8BF7\u8F93\u5165\u5B8C\u6574\u7684 https:// \u56FE\u7247 URL\u3002";
       render();
+      return;
     }
+    busy = true;
+    errorMsg = "";
+    render();
+    void (async () => {
+      const prev = state;
+      try {
+        const reachable = await probeImageUrl(parsed.href);
+        if (!reachable) {
+          errorMsg = "\u56FE\u7247\u65E0\u6CD5\u52A0\u8F7D\u6216\u88AB\u9632\u76D7\u94FE\u62E6\u622A\uFF0C\u8BF7\u66F4\u6362\u56FE\u7247\u94FE\u63A5\u6216\u6539\u7528\u672C\u5730\u4E0A\u4F20\u3002";
+          return;
+        }
+        const next = { ...state, src: parsed.href, fileName: parsed.hostname };
+        await deps.onUpdateBackground(next);
+        state = next;
+        deps.context.ui.showNotice("\u5DF2\u5E94\u7528\u81EA\u5B9A\u4E49\u80CC\u666F\u94FE\u63A5\u3002");
+      } catch (err) {
+        state = prev;
+        errorMsg = err instanceof Error ? err.message : "\u80CC\u666F\u94FE\u63A5\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5\u3002";
+      } finally {
+        busy = false;
+        render();
+      }
+    })();
   };
   const onDimInput = () => {
     const val = clamp(Number(dimInput.value) || 0, 0, 65);
@@ -745,11 +799,13 @@ var GlassFilterRegistry = class {
   defs = null;
   filters = /* @__PURE__ */ new Map();
   counter = 0;
+  epoch = 0;
   constructor(doc) {
     this.doc = doc;
   }
   ensureRoot() {
     if (this.defs && this.svg?.isConnected) return this.defs;
+    this.epoch += 1;
     this.filters.clear();
     const svg = createSvgEl(this.doc, "svg", {
       id: "edgeever-liquid-glass-svg-defs",
@@ -778,7 +834,7 @@ var GlassFilterRegistry = class {
     const existing = this.filters.get(key);
     if (existing && existing.el.isConnected && this.svg?.isConnected) {
       existing.refCount += 1;
-      return { filterId: existing.id, key };
+      return { filterId: existing.id, key, epoch: this.epoch };
     }
     if (existing) {
       this.filters.delete(key);
@@ -863,9 +919,10 @@ var GlassFilterRegistry = class {
     const defs = this.ensureRoot();
     defs.appendChild(filter);
     this.filters.set(key, { id: filterId, el: filter, refCount: 1 });
-    return { filterId, key };
+    return { filterId, key, epoch: this.epoch };
   }
-  release(key) {
+  release(key, epoch) {
+    if (epoch !== void 0 && epoch !== this.epoch) return;
     const entry = this.filters.get(key);
     if (!entry) return;
     entry.refCount -= 1;
@@ -957,13 +1014,15 @@ function attachTactilePhysics(root, isReducedMotion, isFinePointer) {
 }
 
 // src/enhancer.ts
-function computeGlassOpacityVars(opacityPercent, dark) {
+function computeGlassOpacityVars(opacityPercent, dark, oledDark = false) {
   const pct = clamp(Math.round(opacityPercent), 0, 85);
+  const darkBase = oledDark ? "0, 0, 0" : "12, 16, 20";
+  const darkList = oledDark ? "0, 0, 0" : "14, 18, 22";
   if (pct === 0) {
     return {
-      sidebarBg: dark ? "rgba(12, 16, 20, 0.000)" : "rgba(255, 255, 255, 0.000)",
-      listBg: dark ? "rgba(14, 18, 22, 0.000)" : "rgba(255, 255, 255, 0.000)",
-      editorBg: dark ? "rgba(12, 16, 20, 0.000)" : "rgba(252, 253, 254, 0.000)",
+      sidebarBg: dark ? `rgba(${darkBase}, 0.000)` : "rgba(255, 255, 255, 0.000)",
+      listBg: dark ? `rgba(${darkList}, 0.000)` : "rgba(255, 255, 255, 0.000)",
+      editorBg: dark ? `rgba(${darkBase}, 0.000)` : "rgba(252, 253, 254, 0.000)",
       cardActiveBg: dark ? "rgba(255, 255, 255, 0.060)" : "rgba(255, 255, 255, 0.140)",
       blurPx: "0px"
     };
@@ -977,9 +1036,9 @@ function computeGlassOpacityVars(opacityPercent, dark) {
     const editorA2 = clamp(p + editorBoost, 0.02, 0.9);
     const cardA2 = clamp(0.06 + p * 0.34, 0.06, 0.36);
     return {
-      sidebarBg: `rgba(12, 16, 20, ${sidebarA2.toFixed(3)})`,
-      listBg: `rgba(14, 18, 22, ${listA2.toFixed(3)})`,
-      editorBg: `rgba(12, 16, 20, ${editorA2.toFixed(3)})`,
+      sidebarBg: `rgba(${darkBase}, ${sidebarA2.toFixed(3)})`,
+      listBg: `rgba(${darkList}, ${listA2.toFixed(3)})`,
+      editorBg: `rgba(${darkBase}, ${editorA2.toFixed(3)})`,
       cardActiveBg: `rgba(255, 255, 255, ${cardA2.toFixed(3)})`,
       blurPx: `${blur}px`
     };
@@ -1168,10 +1227,21 @@ var EdgeEverGlassEnhancer = class {
     setAttr("data-ee-lg-rain", this.settings.rainIntensity);
     setAttr("data-ee-lg-fog", this.settings.windowFog);
     setAttr("data-ee-lg-strength", this.settings.refractionStrength);
+    setAttr("data-ee-lg-appearance", this.settings.appearanceMode);
+    setAttr("data-ee-lg-palette", this.settings.materialPalette);
+    setAttr("data-ee-lg-oled", this.settings.oledDark ? "true" : "false");
+    setAttr("data-ee-lg-width", this.settings.readingWidth);
+    setAttr("data-ee-lg-font", this.settings.fontPreset);
+    setAttr("data-ee-lg-hide-scrollbar", this.settings.autoHideScrollbar ? "true" : "false");
+    setAttr("data-ee-lg-list-style", this.settings.memoListStyle);
     setAttr("data-ee-lg-reduced-motion", this.env.reducedMotion ? "true" : "false");
     setAttr("data-ee-lg-reduced-transparency", this.env.reducedTransparency ? "true" : "false");
-    const isDark = html.classList.contains("dark");
-    const vars = computeGlassOpacityVars(this.settings.glassOpacity, isDark);
+    const effectiveDark = this.settings.appearanceMode === "dark" ? true : this.settings.appearanceMode === "light" ? false : html.classList.contains("dark");
+    const vars = computeGlassOpacityVars(
+      this.settings.glassOpacity,
+      effectiveDark,
+      effectiveDark && this.settings.oledDark
+    );
     setVar("--ee-lg-pane-sidebar-bg", vars.sidebarBg);
     setVar("--ee-lg-pane-list-bg", vars.listBg);
     setVar("--ee-lg-pane-editor-bg", vars.editorBg);
@@ -1250,8 +1320,9 @@ var EdgeEverGlassEnhancer = class {
     const useSvg = engine === "svg" && forceMode !== "frosted" && (forceMode === "clear" || this.settings.surfaceMode === "clear");
     if (!useSvg) {
       if (state.filterKey) {
-        this.registry.release(state.filterKey);
+        this.registry.release(state.filterKey, state.filterEpoch);
         state.filterKey = null;
+        state.filterEpoch = void 0;
       }
       el.style.removeProperty("--ee-lg-filter");
       return;
@@ -1263,7 +1334,7 @@ var EdgeEverGlassEnhancer = class {
     const variant = state.role === "clear-bar" || state.role === "clear-button" ? "clear" : "tinted";
     const radius = radiusForRole(state.role, el, width, height);
     const bezel = bezelForRole(state.role, height);
-    const { filterId, key } = this.registry.acquire({
+    const { filterId, key, epoch } = this.registry.acquire({
       width,
       height,
       radius,
@@ -1272,16 +1343,17 @@ var EdgeEverGlassEnhancer = class {
       strength: this.settings.refractionStrength,
       dpr: this.env.dpr
     });
-    if (state.filterKey && state.filterKey !== key) {
-      this.registry.release(state.filterKey);
+    if (state.filterKey && (state.filterKey !== key || state.filterEpoch !== epoch)) {
+      this.registry.release(state.filterKey, state.filterEpoch);
     }
     state.filterKey = key;
+    state.filterEpoch = epoch;
     el.style.setProperty("--ee-lg-filter", `url(#${filterId})`);
   }
   unmanage(el) {
     const state = this.managed.get(el);
     if (!state) return;
-    if (state.filterKey) this.registry.release(state.filterKey);
+    if (state.filterKey) this.registry.release(state.filterKey, state.filterEpoch);
     this.resizeObserver?.unobserve(el);
     el.removeAttribute(ROLE_ATTR);
     el.removeAttribute(TACTILE_ATTR);
@@ -1421,7 +1493,16 @@ var DEFAULT_SETTINGS = {
   windowFog: "medium",
   opticalScan: false,
   desktopWindowMaterial: true,
-  desktopMaterialMode: "mica"
+  desktopMaterialMode: "mica",
+  appearanceMode: "auto",
+  materialPalette: "marble",
+  oledDark: false,
+  readingWidth: "balanced",
+  fontPreset: "system",
+  autoHideScrollbar: false,
+  memoListStyle: "cards",
+  floatingOutline: true,
+  readingProgress: true
 };
 
 // src/inspector.ts
@@ -1471,6 +1552,12 @@ function mountOpticalInspector(container, deps) {
         <div class="ee-lg-inspector__badges" data-role="badges"></div>
       </header>
 
+      <div class="ee-lg-studio-tabs" role="tablist" aria-label="\u6DB2\u6001\u73BB\u7483\u8BBE\u7F6E\u5206\u9875">
+        <button type="button" role="tab" class="ee-lg-studio-tab" data-studio-tab="appearance" aria-selected="true">\u5916\u89C2\u4E0E\u96E8\u96EA</button>
+        <button type="button" role="tab" class="ee-lg-studio-tab" data-studio-tab="background" aria-selected="false">\u80CC\u666F\u56FE\u7247</button>
+      </div>
+
+      <div data-studio-pane="appearance">
       <div class="ee-lg-inspector__toolbar">
         <div class="ee-lg-control-row">
           <span class="ee-lg-control-label">\u5929\u6C14\u6A21\u5F0F</span>
@@ -1490,7 +1577,7 @@ function mountOpticalInspector(container, deps) {
         <div class="ee-lg-control-row">
           <span class="ee-lg-control-label">\u81EA\u5B9A\u4E49\u80CC\u666F</span>
           <button type="button" class="ee-lg-btn-solid" data-action="open-bg-window">
-            \u5BFC\u5165 / \u7BA1\u7406\u80CC\u666F\u56FE\u7247\u2026
+            \u5207\u6362\u81F3\u80CC\u666F\u56FE\u7247\u2026
           </button>
           <span class="ee-lg-slider-hint" data-role="bg-status"></span>
           <span class="ee-lg-control-label">\u73BB\u7483\u51DD\u96FE</span>
@@ -1525,6 +1612,8 @@ function mountOpticalInspector(container, deps) {
           </div>
         </div>
 
+      <details class="ee-lg-advanced">
+        <summary>\u9AD8\u7EA7\u5149\u5B66\u8C03\u8BD5\uFF08\u5F00\u53D1\u9884\u89C8\uFF09</summary>
         <div class="ee-lg-control-row">
           <span class="ee-lg-control-label">\u5149\u5B66\u5BF9\u6BD4</span>
           <div class="ee-lg-seg" role="group" aria-label="\u540C\u4F4D\u7F6E\u6298\u5C04\u5BF9\u6BD4">
@@ -1536,8 +1625,6 @@ function mountOpticalInspector(container, deps) {
             <button type="button" class="ee-lg-seg__btn" data-action="stage-light">\u9634\u96E8\u94F6\u7070\u7F51\u683C</button>
           </div>
         </div>
-      </div>
-
       <section class="ee-lg-stage" data-scene="${stageTone}" aria-label="\u65E0\u8272\u6DB2\u6001\u73BB\u7483\u6298\u5C04\u9A8C\u8BC1\u753B\u5E03">
         <div class="ee-lg-stage__backdrop" aria-hidden="true"></div>
 
@@ -1579,6 +1666,9 @@ function mountOpticalInspector(container, deps) {
           </nav>
         </div>
       </section>
+      </details>
+      </div>
+      <div data-studio-pane="background" hidden></div>
     </div>
   `;
   const badgesEl = container.querySelector('[data-role="badges"]');
@@ -1590,15 +1680,34 @@ function mountOpticalInspector(container, deps) {
   const thumbEl = container.querySelector(".ee-lg-demo-bar__thumb");
   const tabButtons = Array.from(container.querySelectorAll(".ee-lg-demo-bar__tab"));
   const surfaceEls = Array.from(container.querySelectorAll("[data-ee-lg-surface]"));
+  const appearancePane = container.querySelector('[data-studio-pane="appearance"]');
+  const backgroundPane = container.querySelector('[data-studio-pane="background"]');
+  const studioTabs = Array.from(container.querySelectorAll("[data-studio-tab]"));
+  let disposeBgDialog = null;
+  let activeStudioTab = "appearance";
+  const setStudioTab = (tab) => {
+    activeStudioTab = tab;
+    appearancePane.hidden = tab !== "appearance";
+    backgroundPane.hidden = tab !== "background";
+    studioTabs.forEach((t) => {
+      t.setAttribute("aria-selected", String(t.dataset.studioTab === tab));
+    });
+    if (tab === "background" && !disposeBgDialog && deps.onUpdateBackground && deps.onPreviewBackground) {
+      disposeBgDialog = mountBackgroundImportDialog(backgroundPane, {
+        context: deps.context,
+        getBackground: deps.getBackground,
+        onUpdateBackground: deps.onUpdateBackground,
+        onPreviewBackground: deps.onPreviewBackground
+      });
+    }
+  };
   const renderState = () => {
     current = deps.getSettings();
-    const live = deps.enhancer.getStats();
-    const weatherTag = current.weatherMode === "snow" ? "WebGL 3D \u96EA\u666F" : current.weatherMode === "rain" ? "WebGL \u771F\u5B9E\u96E8\u7A97" : current.weatherMode === "merge" ? "Canvas 2D \u6C34\u73E0\u878D\u5408" : "\u5E72\u71E5\u6E05\u900F\u73BB\u7483";
-    const engineLabel = live.engine === "svg" ? `${weatherTag} + SVG \u6298\u5C04` : live.engine === "opaque" ? "\u51CF\u5C11\u900F\u660E\u5EA6\uFF08\u5B9E\u8272\uFF09" : `${weatherTag} + \u78E8\u7802`;
+    previewMode = current.surfaceMode;
+    const weatherTag = current.weatherMode === "snow" ? "3D \u96EA\u666F" : current.weatherMode === "rain" ? "\u771F\u5B9E\u96E8\u7A97" : current.weatherMode === "merge" ? "\u6C34\u73E0\u878D\u5408" : "\u5E72\u71E5\u73BB\u7483";
     badgesEl.innerHTML = `
-      <span class="ee-lg-badge">${engineLabel}</span>
-      <span class="ee-lg-badge">\u73BB\u7483\u63A7\u4EF6\uFF1A${live.managedCount}</span>
-      <span class="ee-lg-badge">\u590D\u7528\u6EE4\u955C\uFF1A${live.activeFilters}</span>
+      <span class="ee-lg-badge">${weatherTag}</span>
+      <span class="ee-lg-badge">\u900F\u660E\u5EA6\uFF1A${current.glassOpacity}%</span>
     `;
     stageEl.setAttribute("data-scene", stageTone);
     for (const el of surfaceEls) {
@@ -1608,11 +1717,17 @@ function mountOpticalInspector(container, deps) {
       btn.setAttribute("aria-pressed", String(btn.dataset.weatherPick === current.weatherMode));
     });
     const bg = deps.getBackground();
-    bgStatusEl.textContent = bg.src ? `\u5DF2\u5BFC\u5165\uFF1A${bg.fileName || "\u81EA\u5B9A\u4E49\u56FE\u7247"}` : "\u5F53\u524D\u65E0\u80CC\u666F\uFF08\u7EAF\u51C0\u7D20\u5E95\uFF09";
+    const isDry = current.weatherMode === "dry";
+    const fogApplies = current.weatherMode === "rain" || current.weatherMode === "merge";
+    bgStatusEl.textContent = bg.src ? `\u5DF2\u5BFC\u5165\uFF1A${bg.fileName || "\u81EA\u5B9A\u4E49\u56FE\u7247"}` : fogApplies ? "\u5F53\u524D\u65E0\u80CC\u666F\uFF08\u5BFC\u5165\u56FE\u7247\u540E\u53EF\u4F53\u9A8C\u6298\u5C04\u6548\u679C\uFF09" : "\u5F53\u524D\u65E0\u80CC\u666F\uFF08\u7EAF\u51C0\u7D20\u5E95\uFF09";
     container.querySelectorAll("[data-rain-pick]").forEach((btn) => {
+      btn.disabled = isDry;
+      btn.setAttribute("aria-disabled", String(isDry));
       btn.setAttribute("aria-pressed", String(btn.dataset.rainPick === current.rainIntensity));
     });
     container.querySelectorAll("[data-fog-pick]").forEach((btn) => {
+      btn.disabled = !fogApplies;
+      btn.setAttribute("aria-disabled", String(!fogApplies));
       btn.setAttribute("aria-pressed", String(btn.dataset.fogPick === current.windowFog));
     });
     container.querySelectorAll("[data-clarity-pick]").forEach((btn) => {
@@ -1626,7 +1741,7 @@ function mountOpticalInspector(container, deps) {
     container.querySelector('[data-action="mode-frosted"]')?.setAttribute("aria-pressed", String(previewMode === "frosted"));
     container.querySelector('[data-action="stage-dark"]')?.setAttribute("aria-pressed", String(stageTone === "dark"));
     container.querySelector('[data-action="stage-light"]')?.setAttribute("aria-pressed", String(stageTone === "light"));
-    deps.enhancer.scan();
+    if (activeStudioTab === "appearance") deps.enhancer.scan();
   };
   const setActiveTab = (index, focus = false) => {
     activeIndex = clamp(index, 0, TABS.length - 1);
@@ -1720,6 +1835,10 @@ function mountOpticalInspector(container, deps) {
       void deps.onPatchSettings({ glassClarity: preset, glassOpacity: presetOpacity }).then(() => renderState());
       return;
     }
+    if (btn.dataset.studioTab === "appearance" || btn.dataset.studioTab === "background") {
+      setStudioTab(btn.dataset.studioTab);
+      return;
+    }
     const action = btn.dataset.action;
     if (action === "mode-clear") {
       previewMode = "clear";
@@ -1734,7 +1853,11 @@ function mountOpticalInspector(container, deps) {
       stageTone = "light";
       renderState();
     } else if (action === "open-bg-window") {
-      deps.onOpenBackgroundWindow();
+      if (deps.onUpdateBackground && deps.onPreviewBackground) {
+        setStudioTab("background");
+      } else {
+        deps.onOpenBackgroundWindow();
+      }
     } else if (action === "run-scan") {
       deps.onTriggerScan(stageEl);
     } else if (btn.dataset.tabIndex !== void 0) {
@@ -1766,6 +1889,8 @@ function mountOpticalInspector(container, deps) {
   const unsubscribeExternal = deps.subscribe ? deps.subscribe(() => renderState()) : null;
   return () => {
     unsubscribeExternal?.();
+    disposeBgDialog?.();
+    disposeBgDialog = null;
     opacityInput.removeEventListener("input", onOpacityInput);
     opacityInput.removeEventListener("change", onOpacityChange);
     barEl.removeEventListener("pointerdown", onBarPointerDown);
@@ -1775,6 +1900,85 @@ function mountOpticalInspector(container, deps) {
     window.removeEventListener("pointerup", onWindowPointerUp);
     window.removeEventListener("pointercancel", onWindowPointerCancel);
     container.classList.remove("ee-lg-inspector-root");
+  };
+}
+
+// src/backdrop-adapt.ts
+var GRID = 16;
+var MAX_SAMPLE_SIDE = 192;
+var smoothstep = (from, to, x) => {
+  const t = Math.min(1, Math.max(0, (x - from) / (to - from)));
+  return t * t * (3 - 2 * t);
+};
+function computeLevelsFromRgba(data, width, height) {
+  const w = Math.max(1, Math.floor(width));
+  const h = Math.max(1, Math.floor(height));
+  const at = (x, y) => {
+    const cx = Math.min(w - 1, Math.max(0, x));
+    const cy = Math.min(h - 1, Math.max(0, y));
+    const i = (cy * w + cx) * 4;
+    return (0.2126 * (data[i] ?? 0) + 0.7152 * (data[i + 1] ?? 0) + 0.0722 * (data[i + 2] ?? 0)) / 255;
+  };
+  let sum = 0;
+  let squares = 0;
+  let bright = 0;
+  let detail = 0;
+  for (let y = 0; y < GRID; y++) {
+    for (let x = 0; x < GRID; x++) {
+      const a = Math.abs(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1;
+      const b = Math.abs(Math.sin(x * 39.3468 + y * 11.135) * 43758.5453) % 1;
+      const px = Math.floor((x + a) / GRID * w);
+      const py = Math.floor((y + b) / GRID * h);
+      const l = at(px, py);
+      detail += Math.abs((at(px + 1, py) + at(px + 2, py)) * 0.5 - l) + Math.abs((at(px, py + 1) + at(px, py + 2)) * 0.5 - l);
+      sum += l;
+      squares += l * l;
+      if (l >= 0.6) bright += 1;
+    }
+  }
+  const n = GRID * GRID;
+  const luma = sum / n;
+  const variance = Math.max(0, squares / n - luma * luma);
+  return {
+    luma,
+    contrast: Math.min(1, 2 * Math.sqrt(variance)),
+    bright: bright / n,
+    detail: Math.min(1, 2 * detail / n)
+  };
+}
+function sampleImageBackdropLevels(doc, img) {
+  try {
+    const iw = img.naturalWidth || img.width || 0;
+    const ih = img.naturalHeight || img.height || 0;
+    if (iw <= 0 || ih <= 0) return null;
+    const scale = Math.min(1, MAX_SAMPLE_SIDE / Math.max(iw, ih));
+    const tw = Math.max(2, Math.round(iw * scale));
+    const th = Math.max(2, Math.round(ih * scale));
+    const canvas = doc.createElement("canvas");
+    canvas.width = tw;
+    canvas.height = th;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, tw, th);
+    const imgData = ctx.getImageData(0, 0, tw, th);
+    return computeLevelsFromRgba(imgData.data, tw, th);
+  } catch {
+    return null;
+  }
+}
+function computeAdaptiveGlassTuning(levels, isDarkTheme) {
+  if (!levels) {
+    return {
+      useBrightParticles: isDarkTheme ? 1 : 0,
+      extraDim: 0
+    };
+  }
+  const useBrightParticles = 1 - smoothstep(0.56, 0.78, levels.luma);
+  const busy = smoothstep(0.12, 0.42, levels.detail);
+  const extraDim = isDarkTheme ? Math.min(0.32, 0.22 * smoothstep(0.35, 0.8, levels.luma) + 0.14 * busy) : Math.min(0.12, 0.08 * busy);
+  return {
+    useBrightParticles,
+    extraDim
   };
 }
 
@@ -1800,6 +2004,7 @@ uniform float uRainAmount;
 uniform float uFogAmount;
 uniform float uDark;
 uniform float uHasImage;
+uniform float uUseBright;
 uniform float uDim;
 uniform vec2 uPointer;
 
@@ -1817,9 +2022,15 @@ float Saw(float b, float t) {
   return smoothstep(0.0, b, t) * smoothstep(1.0, b, t);
 }
 
+// True hemispherical water-droplet dome height (sharp contact line, crisp spherical curvature)
+float domeHeight(float d, float radius) {
+  float x = clamp(d / radius, 0.0, 1.0);
+  return sqrt(max(0.0, 1.0 - x * x));
+}
+
 vec2 DropLayer(vec2 uv, float t) {
   vec2 UV = uv;
-  uv.y += t * 0.72;
+  uv.y += t * 0.68;
 
   vec2 a = vec2(6.0, 1.0);
   vec2 grid = a * 2.0;
@@ -1832,74 +2043,96 @@ vec2 DropLayer(vec2 uv, float t) {
   vec3 n = N13(id.x * 35.2 + id.y * 2376.1);
   vec2 st = fract(uv * grid) - vec2(0.5, 0.0);
 
-  // Subtle horizontal meander so water slides organically down glass
-  float x = n.x - 0.5;
-  float y = UV.y * 19.0 + n.y * 6.2831;
-  float wiggle = sin(y + sin(y * 1.15) * 0.85);
-  x += wiggle * (0.5 - abs(x)) * (n.z - 0.5) * 1.05;
-  x *= 0.72;
+  // Per-drop radius & safe horizontal clamp so NO drop ever gets sliced by cell edges
+  float dropR = 0.30 + 0.09 * fract(n.x * 13.7);
+  float maxOffX = max(0.0, 0.46 - dropR);
 
-  // Non-uniform fall cadence: droplets hesitate, accelerate, then shed
+  // Subtle horizontal meander strictly clamped inside cell boundary
+  float baseX = (n.x - 0.5) * 2.0 * maxOffX;
+  float yWave = UV.y * 19.0 + n.y * 6.2831;
+  float wiggle = sin(yWave + sin(yWave * 1.15) * 0.85);
+  float x = clamp(baseX + wiggle * maxOffX * 0.45 * (n.z - 0.5), -maxOffX, maxOffX);
+
+  // Non-uniform fall cadence kept strictly away from top/bottom cell edges (0.14..0.86)
   float ti = fract(t * (0.85 + n.y * 0.35) + n.z);
-  y = (Saw(0.84, ti) - 0.5) * 0.90 + 0.5;
+  float y = 0.14 + Saw(0.84, ti) * 0.72;
   vec2 p = vec2(x, y);
 
-  // Teardrop gravity profile: smooth rounded convex dome with plump lower belly
+  // Natural teardrop gravity profile: noticeably tapered crown, fuller lower belly, slight organic wobble
   vec2 dp = (st - p) * a.yx;
-  float crownTaper = 1.0 + clamp(dp.y, -0.35, 0.35) * 0.28;
-  float d = length(vec2(dp.x * crownTaper, dp.y * 0.94));
-  float mainDrop = smoothstep(0.46, 0.04, d);
+  float ang = atan(dp.y, dp.x);
+  float organic = 1.0 + sin(ang * 3.0 + n.z * 6.2831) * 0.035;
+  float crownTaper = 1.0 + smoothstep(-0.34, 0.38, dp.y) * 0.58;
+  float d = length(vec2(dp.x * crownTaper, dp.y * 0.74)) * organic;
+  float mainDrop = domeHeight(d, dropR);
 
-  // Soft wet wipe trail directly behind the falling drop
+  // Clean wet wipe trail directly behind the falling drop
   float r = sqrt(smoothstep(1.0, y, st.y));
   float cd = abs(st.x - x);
-  float trail = smoothstep(0.22 * r, 0.08 * r * r, cd);
-  float trailFront = smoothstep(-0.02, 0.03, st.y - y);
+  float trail = smoothstep(0.18 * r, 0.08 * r * r, cd);
+  float trailFront = smoothstep(-0.015, 0.025, st.y - y);
   trail *= trailFront * r * r;
 
-  // Residual micro-beads smoothly pinned along the wake
+  // Small slightly-elongated residual beads strictly contained inside cell
   float by = UV.y;
-  float trail2 = smoothstep(0.18 * r, 0.0, cd);
-  float wakeGate = smoothstep(0.0, 0.45, max(0.0, (sin(by * (1.0 - by) * 95.0 + n.x * 12.0) - st.y)) * trail2 * trailFront * n.z);
-  float localY = fract(by * 10.5) + (st.y - 0.5);
-  float dd = length((st - vec2(x, localY)) * vec2(1.0, 1.18));
-  float droplets = smoothstep(0.32, 0.03, dd) * (0.35 + 0.65 * wakeGate);
+  float trail2 = smoothstep(0.16 * r, 0.0, cd);
+  float wakeGate = smoothstep(0.0, 0.42, max(0.0, (sin(by * (1.0 - by) * 110.0 + n.x * 12.0) - st.y)) * trail2 * trailFront * n.z);
+  float localY = fract(by * 10.0) + (st.y - 0.5);
+  float dd = length((st - vec2(x, localY)) * vec2(1.0, 1.42));
+  float droplets = domeHeight(dd, 0.22) * (0.20 + 0.80 * wakeGate);
 
-  float m = max(mainDrop, droplets * r * trailFront * 0.78);
+  float m = max(mainDrop, droplets * r * trailFront * 0.80);
   return vec2(m, trail);
 }
 
 float StaticDrops(vec2 uv, float t) {
-  uv *= 28.0;
+  uv *= 24.0;
   vec2 id = floor(uv);
   uv = fract(uv) - 0.5;
   vec3 n = N13(id.x * 107.45 + id.y * 3543.654);
-  vec2 p = (n.xy - 0.5) * 0.66;
-  float d = length((uv - p) * vec2(1.0, 1.06));
+
+  // Keep ~35% of cells empty so glass breathes naturally
+  float exist = smoothstep(0.30, 0.40, n.z);
+  if (exist <= 0.001) return 0.0;
+
+  // Size-dependent gravity sag (larger beads droop taller; smaller ones stay rounder)
+  float sizeT = fract(n.x * 17.3);
+  float radius = 0.14 + 0.18 * sizeT;
+  float stretchY = mix(1.04, 0.78, sizeT);
+  float maxOff = max(0.0, 0.46 - radius / min(1.0, stretchY));
+  vec2 p = (n.xy - 0.5) * 2.0 * maxOff;
+
+  vec2 q = uv - p;
+  float crown = 1.0 + smoothstep(-radius, radius, q.y) * (0.12 + 0.26 * sizeT);
+  float ang = atan(q.y, q.x);
+  float wobble = 1.0 + sin(ang * 2.0 + n.y * 6.2831) * 0.045 + cos(ang * 3.0 + n.z * 6.2831) * 0.03;
+  float d = length(vec2(q.x * crown, q.y * stretchY)) * wobble;
+
   float fade = Saw(0.04, fract(t + n.z));
-  float sizeBias = 0.28 + 0.14 * fract(n.x * 17.3);
-  return smoothstep(sizeBias, 0.02, d) * (0.45 + 0.55 * fract(n.z * 10.0)) * fade;
+  return domeHeight(d, radius) * exist * (0.55 + 0.45 * fract(n.z * 10.0)) * fade;
 }
 
 float MicroDrops(vec2 uv, float t) {
-  uv *= 60.0;
+  uv *= 52.0;
   vec2 id = floor(uv);
   uv = fract(uv) - 0.5;
   vec3 n = N13(id.x * 213.7 + id.y * 1987.3);
-  vec2 p = (n.xy - 0.5) * 0.72;
-  float d = length(uv - p);
-  float twinkle = 0.70 + 0.30 * sin(t * 0.5 + n.z * 6.2831);
-  float exist = smoothstep(0.58, 0.94, n.z);
-  return smoothstep(0.30, 0.04, d) * exist * twinkle;
+  float exist = smoothstep(0.62, 0.94, n.z);
+  if (exist <= 0.001) return 0.0;
+  float radius = 0.16 + 0.08 * fract(n.x * 9.7);
+  float maxOff = max(0.0, 0.46 - radius);
+  vec2 p = (n.xy - 0.5) * 2.0 * maxOff;
+  float d = length((uv - p) * vec2(1.0, 1.08));
+  float twinkle = 0.78 + 0.22 * sin(t * 0.45 + n.z * 6.2831);
+  return domeHeight(d, radius) * exist * twinkle * 0.58;
 }
 
 vec2 RainField(vec2 uv, float t, float rainAmount) {
-  float micro = MicroDrops(uv, t * 0.14) * 0.18 * smoothstep(0.08, 0.85, rainAmount);
-  float s = StaticDrops(uv, t * 0.18) * 0.82 * smoothstep(-0.15, 0.88, rainAmount);
+  float micro = MicroDrops(uv, t * 0.14) * (uHasImage > 0.5 ? 0.55 : 0.0) * smoothstep(0.08, 0.85, rainAmount);
+  float s = StaticDrops(uv, t * 0.18) * 0.92 * smoothstep(-0.15, 0.88, rainAmount);
   vec2 layer1 = DropLayer(uv * 1.12, t * 0.24) * smoothstep(0.10, 0.82, rainAmount);
   vec2 layer2 = DropLayer(uv * 1.72 + vec2(3.7, 1.9), t * 0.20) * smoothstep(0.30, 0.98, rainAmount);
 
-  // Smooth max-blend avoids noisy jagged puddles while keeping domes plump & rounded
   float c = max(max(layer1.x, layer2.x), max(s, micro));
   float trail = max(layer1.y, layer2.y);
   return vec2(c, trail);
@@ -1916,37 +2149,38 @@ void main() {
   vec2 parallax = (uPointer - 0.5) * 0.012;
   vec2 baseUv = clamp(texUv + parallax, 0.004, 0.996);
 
-  // Wider central-difference kernel gives smooth spherical dome normals instead of 1px wireframe edges
+  // Tight central-difference kernel preserves razor-sharp water droplet reflections
   vec2 c = RainField(aspectUv, uTime, uRainAmount);
-  float e = 0.0026;
+  float e = 0.0012;
   float cxp = RainField(aspectUv + vec2(e, 0.0), uTime, uRainAmount).x;
   float cxm = RainField(aspectUv - vec2(e, 0.0), uTime, uRainAmount).x;
   float cyp = RainField(aspectUv + vec2(0.0, e), uTime, uRainAmount).x;
   float cym = RainField(aspectUv - vec2(0.0, e), uTime, uRainAmount).x;
-  vec2 normal = vec2(cxp - cxm, cyp - cym) * 0.55;
+  vec2 normal = vec2(cxp - cxm, cyp - cym) * 0.52;
   float edgeMag = length(normal);
 
-  vec3 N3 = normalize(vec3(normal * 5.2, 1.0));
+  vec3 N3 = normalize(vec3(normal * 7.8, 1.0));
   vec3 viewDir = vec3(0.0, 0.0, 1.0);
-  vec2 lightShift = (uPointer - 0.5) * 0.25;
-  vec3 keyLight = normalize(vec3(-0.42 + lightShift.x, 0.72 - lightShift.y, 0.56));
-  vec3 fillLight = normalize(vec3(0.36, 0.34, 0.87));
-  vec3 bottomCaustic = normalize(vec3(0.18, -0.78, 0.59));
+  vec2 lightShift = (uPointer - 0.5) * 0.24;
+  vec3 keyLight = normalize(vec3(-0.44 + lightShift.x, 0.72 - lightShift.y, 0.54));
+  vec3 fillLight = normalize(vec3(0.38, 0.34, 0.86));
+  vec3 bottomCaustic = normalize(vec3(0.20, -0.80, 0.56));
 
-  float dropMask = smoothstep(0.06, 0.38, c.x);
-  float domeBody = smoothstep(0.10, 0.82, c.x);
-  float specKey = pow(max(dot(N3, keyLight), 0.0), 28.0) * dropMask;
-  float specBroad = pow(max(dot(N3, fillLight), 0.0), 6.0) * dropMask * 0.42;
-  float causticGlow = pow(max(dot(N3, bottomCaustic), 0.0), 5.5) * dropMask;
-  float fresnel = pow(1.0 - max(dot(N3, viewDir), 0.0), 2.2) * dropMask;
-  float rimEdge = smoothstep(0.04, 0.34, edgeMag) * dropMask;
-  float undersideShade = smoothstep(0.02, 0.24, -normal.y) * dropMask;
-  float trailGloss = smoothstep(0.20, 0.90, c.y) * (1.0 - dropMask);
+  // Crisp optical contact line instead of a wide mushy fade
+  float dropMask = smoothstep(0.02, 0.14, c.x);
+  float contactRim = smoothstep(0.02, 0.12, c.x) * (1.0 - smoothstep(0.18, 0.42, c.x));
+  float specKey = pow(max(dot(N3, keyLight), 0.0), 76.0) * dropMask;
+  float specBroad = pow(max(dot(N3, fillLight), 0.0), 18.0) * dropMask * 0.34;
+  float causticGlow = pow(max(dot(N3, bottomCaustic), 0.0), 14.0) * dropMask;
+  float fresnel = pow(1.0 - max(dot(N3, viewDir), 0.0), 3.0) * dropMask;
+  float rimEdge = smoothstep(0.04, 0.26, edgeMag) * dropMask;
+  float undersideShade = smoothstep(0.015, 0.16, -normal.y) * dropMask;
+  float trailGloss = smoothstep(0.20, 0.88, c.y) * (1.0 - dropMask);
 
-  // Mode A: User imported an image -> vivid convex lens refraction, prism dispersion & clear wet trails
+  // Mode A: User imported an image -> crisp high-res lens refraction, prism dispersion & sharp speculars
   if (uHasImage > 0.5) {
-    vec2 refractedUv = clamp(baseUv + normal * 0.46, 0.003, 0.997);
-    vec2 disp = normal * 0.020 * smoothstep(0.02, 0.22, edgeMag);
+    vec2 refractedUv = clamp(baseUv + normal * 0.42, 0.003, 0.997);
+    vec2 disp = normal * 0.014 * smoothstep(0.02, 0.18, edgeMag);
     vec4 sharpCenter = texture2D(uTexSharp, refractedUv);
     vec3 refractedSharp = vec3(
       texture2D(uTexSharp, clamp(refractedUv + disp, 0.003, 0.997)).r,
@@ -1955,19 +2189,20 @@ void main() {
     );
     vec4 fogSample = texture2D(uTexFoggy, baseUv);
     float imgAlpha = max(sharpCenter.a, fogSample.a);
-    float clearMask = clamp(max(c.y * 0.96, smoothstep(0.04, 0.30, c.x)), 0.0, 1.0);
-    vec3 col = mix(refractedSharp, fogSample.rgb, uFogAmount * (1.0 - clearMask));
+    float clearMask = clamp(max(c.y * 0.96, smoothstep(0.02, 0.18, c.x)), 0.0, 1.0);
+    // Keep cleared droplets razor sharp; dial back overall mist veil for clarity
+    vec3 col = mix(refractedSharp, fogSample.rgb, (uFogAmount * 0.72) * (1.0 - clearMask));
     col *= (1.0 - uDim);
-    // Volumetric water lens shading + warm lower caustic + crisp rounded key highlight
-    col *= 1.0 - undersideShade * mix(0.14, 0.26, uDark);
-    col += vec3(0.94, 0.97, 1.0) * causticGlow * mix(0.26, 0.44, uDark);
-    col += vec3(0.88, 0.94, 1.0) * (fresnel * 0.18 + rimEdge * 0.12);
-    col += vec3(0.99, 0.995, 1.0) * (specKey * mix(0.82, 1.02, uDark) + specBroad * 0.32);
+    // Crisp dark contact meniscus + bright lower caustic + pinpoint window specular
+    col *= 1.0 - (undersideShade * 0.30 + contactRim * 0.16) * mix(0.75, 1.0, uDark);
+    col += vec3(0.95, 0.98, 1.0) * causticGlow * mix(0.32, 0.52, uDark);
+    col += vec3(0.90, 0.95, 1.0) * (fresnel * 0.24 + rimEdge * 0.14);
+    col += vec3(1.0, 1.0, 1.0) * (specKey * mix(0.95, 1.20, uDark) + specBroad * 0.36);
 
     float beadAlpha = clamp(
-      domeBody * 0.14 + specKey * 0.85 + causticGlow * 0.40 + fresnel * 0.22 + undersideShade * 0.24,
+      contactRim * 0.22 + specKey * 0.95 + causticGlow * 0.45 + fresnel * 0.26 + undersideShade * 0.28,
       0.0,
-      0.86
+      0.92
     );
     float outAlpha = max(imgAlpha, beadAlpha);
     vec3 outCol = clamp(col, 0.0, 1.0);
@@ -1975,28 +2210,41 @@ void main() {
     return;
   }
 
-  // Mode B: No custom image -> plump glossy glass droplets with ZERO dirty gray streaks on light glass
-  float lightBody = domeBody * mix(0.14, 0.10, uDark);
-  float highlight =
-    specKey * mix(0.95, 1.02, uDark) +
-    specBroad * mix(0.30, 0.38, uDark) +
-    causticGlow * mix(0.36, 0.44, uDark) +
-    fresnel * mix(0.18, 0.22, uDark);
-  float shade = undersideShade * mix(0.46, 0.38, uDark) + rimEdge * mix(0.20, 0.10, uDark);
-  // Subtle glossy sheen only on dark glass; keep light glass spotless (no gray vertical smears!)
-  float trailSheen = trailGloss * uDark * 0.055;
-  float alpha = clamp(lightBody + highlight + shade + trailSheen, 0.0, 0.88);
+  // Mode B: Bright-field & dark-field volumetric droplet optics (zero harsh sketch outlines)
+  // Upper-to-lower hemisphere refraction gradient creates real 3D lens volume even with no backdrop photo.
+  float domeTilt = clamp(normal.y * 1.45, -1.0, 1.0);
+  float upperShade = smoothstep(0.05, 0.65, domeTilt) * dropMask;
+  float lowerGlow = smoothstep(-0.02, -0.60, domeTilt) * dropMask;
+  float softContact = smoothstep(0.02, 0.18, c.x) * (1.0 - smoothstep(0.18, 0.52, c.x));
+  float softEdgeAa = smoothstep(0.015, 0.12, c.x);
 
-  vec3 darkOut = mix(
-    vec3(0.04, 0.08, 0.14),
-    vec3(0.94, 0.97, 1.0),
-    clamp((highlight + trailSheen * 2.0) / max(highlight + shade + trailSheen * 2.0 + 0.001, 0.001), 0.0, 1.0)
-  );
-  // Light glass: deeper cool-blue lower meniscus shade + crisp pure-white top specular so drops pop on white
-  float lightLit = clamp((specKey * 1.65 + causticGlow * 0.85 + specBroad * 0.55) / max(highlight + shade + 0.001, 0.001), 0.0, 1.0);
-  vec3 lightMeniscus = mix(vec3(0.18, 0.33, 0.52), vec3(0.42, 0.58, 0.78), fresnel);
-  vec3 lightLens = mix(lightMeniscus, vec3(1.0, 1.0, 1.0), lightLit);
-  vec3 tint = mix(lightLens, darkOut, uDark);
+  if (uDark > 0.5) {
+    // Dark glass: deep translucent obsidian interior + lower caustic bounce + crisp pinpoint window glint
+    float envGrad = smoothstep(-0.55, 0.75, normal.y) * dropMask * 0.16;
+    float highlight =
+      specKey * 1.15 +
+      specBroad * 0.34 +
+      causticGlow * 0.48 +
+      fresnel * 0.24 +
+      lowerGlow * 0.22;
+    float shade = undersideShade * 0.36 + softContact * 0.16 + envGrad;
+    float trailSheen = trailGloss * 0.05;
+    float alpha = clamp((highlight + shade + trailSheen) * softEdgeAa + trailSheen, 0.0, 0.90);
+    float hMix = clamp((highlight + trailSheen * 2.0) / max(highlight + shade + trailSheen * 2.0 + 0.001, 0.001), 0.0, 1.0);
+    vec3 tint = mix(vec3(0.02, 0.05, 0.10), vec3(0.95, 0.98, 1.0), hMix);
+    gl_FragColor = vec4(tint * alpha, alpha);
+    return;
+  }
+
+  // Light glass: soft cool-blue upper-inner lens tone + bottom-right soft contact shadow + bright white lower caustic
+  // Zero harsh black wireframe rings!
+  float lightShadow = undersideShade * 0.22 + softContact * 0.10 + upperShade * 0.16;
+  float lightBright = specKey * 0.95 + lowerGlow * 0.28 + causticGlow * 0.30;
+  float alpha = clamp((lightShadow + lightBright * 0.75) * softEdgeAa, 0.0, 0.58);
+  vec3 shadowTone = vec3(0.32, 0.48, 0.66);
+  vec3 brightTone = vec3(1.0, 1.0, 1.0);
+  float brightMix = clamp(lightBright / max(lightShadow + lightBright + 0.001, 0.001), 0.0, 1.0);
+  vec3 tint = mix(shadowTone, brightTone, brightMix);
   gl_FragColor = vec4(tint * alpha, alpha);
 }
 `;
@@ -2087,6 +2335,7 @@ precision highp float;
 
 uniform float uDark;
 uniform float uHasImage;
+uniform float uUseBright;
 
 varying float vBlur;
 varying float vAlpha;
@@ -2214,7 +2463,7 @@ void main() {
   vec3 lightCore = vec3(0.95, 0.98, 1.0);
   vec3 lightCol = mix(lightEdge, lightCore, clamp(smoothstep(0.88, 0.20, r) * 0.42 + spark * 0.32, 0.0, 1.0));
 
-  float useBright = max(uDark, uHasImage * 0.88);
+  float useBright = clamp(uUseBright, 0.0, 1.0);
   vec3 col = mix(lightCol, darkCol, useBright);
   float modeAlphaBoost = mix(1.22, 1.0, useBright);
   float outAlpha = clamp(finalAlpha * modeAlphaBoost, 0.0, 0.96);
@@ -2277,7 +2526,7 @@ function buildSnowParticleBuffer(count = MAX_SNOW_PARTICLES) {
   return data;
 }
 function rasterizeUserImage(doc, img, fit, viewW, viewH) {
-  const tw = 960;
+  const tw = Math.min(1920, Math.max(960, Math.round(viewW * Math.min(window.devicePixelRatio || 1, 1.5))));
   const th = Math.max(360, Math.round(tw * viewH / Math.max(1, viewW)));
   const sharp = doc.createElement("canvas");
   sharp.width = tw;
@@ -2297,8 +2546,8 @@ function rasterizeUserImage(doc, img, fit, viewW, viewH) {
   foggy.height = th;
   const fCtx = foggy.getContext("2d");
   fCtx.clearRect(0, 0, tw, th);
-  fCtx.filter = "blur(14px)";
-  fCtx.drawImage(sharp, -18, -18, tw + 36, th + 36);
+  fCtx.filter = "blur(6px)";
+  fCtx.drawImage(sharp, -10, -10, tw + 20, th + 20);
   fCtx.filter = "none";
   fCtx.globalCompositeOperation = "source-atop";
   fCtx.fillStyle = "rgba(255, 255, 255, 0.06)";
@@ -2324,6 +2573,7 @@ var RainWindowGL = class {
   snowUniforms = {};
   rafId = 0;
   startTs = 0;
+  lastDrawTs = 0;
   dpr = 1;
   pointerX = 0.5;
   pointerY = 0.5;
@@ -2337,6 +2587,7 @@ var RainWindowGL = class {
   bgFit = "cover";
   bgDim = 0;
   loadedImg = null;
+  backdropLevels = null;
   imageLoadToken = 0;
   onResizeBound;
   onPointerMoveBound;
@@ -2432,6 +2683,7 @@ var RainWindowGL = class {
     if (!src) {
       this.imageLoadToken++;
       this.loadedImg = null;
+      this.backdropLevels = null;
       this.hasGlImageTexture = false;
       if (this.gl) this.ensureDummyTextures(this.gl);
       this.renderFrame((performance.now() - this.startTs) / 1e3 + 12.4);
@@ -2452,12 +2704,14 @@ var RainWindowGL = class {
     img.onload = () => {
       if (token !== this.imageLoadToken) return;
       this.loadedImg = img;
+      this.backdropLevels = sampleImageBackdropLevels(this.doc, img);
       this.uploadLoadedImageTexture();
       this.renderFrame((performance.now() - this.startTs) / 1e3 + 12.4);
     };
     img.onerror = () => {
       if (token !== this.imageLoadToken) return;
       this.loadedImg = null;
+      this.backdropLevels = null;
       this.hasGlImageTexture = false;
       if (this.gl) this.ensureDummyTextures(this.gl);
       this.renderFrame((performance.now() - this.startTs) / 1e3 + 12.4);
@@ -2520,6 +2774,7 @@ var RainWindowGL = class {
   isAnimated() {
     if (this.reducedMotion) return false;
     if (this.weather === "dry" || this.intensity === "off") return false;
+    if (this.doc.visibilityState === "hidden") return false;
     return true;
   }
   syncLoop() {
@@ -2607,7 +2862,7 @@ var RainWindowGL = class {
     gl.bufferData(gl.ARRAY_BUFFER, buildSnowParticleBuffer(MAX_SNOW_PARTICLES), gl.STATIC_DRAW);
     this.snowSeed0Loc = gl.getAttribLocation(snowProg, "aSeed0");
     this.snowSeed1Loc = gl.getAttribLocation(snowProg, "aSeed1");
-    for (const name of ["uTime", "uDpr", "uWind", "uResolution", "uPointer", "uDark", "uHasImage"]) {
+    for (const name of ["uTime", "uDpr", "uWind", "uResolution", "uPointer", "uDark", "uHasImage", "uUseBright"]) {
       this.snowUniforms[name] = gl.getUniformLocation(snowProg, name);
     }
     return true;
@@ -2745,8 +3000,10 @@ var RainWindowGL = class {
       gl.uniform1f(this.snowUniforms.uWind, wind);
       gl.uniform2f(this.snowUniforms.uResolution, this.canvas.width, this.canvas.height);
       gl.uniform2f(this.snowUniforms.uPointer, this.pointerX, this.pointerY);
+      const tuning = computeAdaptiveGlassTuning(this.backdropLevels, dark > 0.5);
       gl.uniform1f(this.snowUniforms.uDark, dark);
       gl.uniform1f(this.snowUniforms.uHasImage, this.bgSrc ? 1 : 0);
+      gl.uniform1f(this.snowUniforms.uUseBright, tuning.useBrightParticles);
       gl.drawArrays(gl.POINTS, 0, snowCount);
       gl.disable(gl.BLEND);
     }
@@ -2757,7 +3014,8 @@ var RainWindowGL = class {
         this.rafId = 0;
         return;
       }
-      if (this.doc.visibilityState !== "hidden") {
+      if (now - this.lastDrawTs >= 33) {
+        this.lastDrawTs = now;
         this.renderFrame((now - this.startTs) / 1e3 + 12.4);
       }
       this.rafId = requestAnimationFrame(tick);
@@ -2896,14 +3154,17 @@ function stepMergeDrops(drops, cfg, rand = Math.random) {
     }
   }
   for (const trail of spawnedTrails) next.push(trail);
+  next.sort((u, v) => u.x - v.x);
   const removed = new Uint8Array(next.length);
   for (let i = 0; i < next.length; i++) {
     if (removed[i]) continue;
     let a = next[i];
+    const maxReach = a.r + MAX_DROP_RADIUS;
     for (let j = i + 1; j < next.length; j++) {
       if (removed[j]) continue;
       const b = next[j];
-      const dx = a.x - b.x;
+      const dx = b.x - a.x;
+      if (dx > maxReach) break;
       const dy = a.y - b.y;
       const minDist = (a.r + b.r) * 0.88;
       if (dx * dx + dy * dy <= minDist * minDist) {
@@ -2941,6 +3202,7 @@ var RaindropMergeEngine = class {
   imageLoadToken = 0;
   rafId = 0;
   lastTs = 0;
+  lastDrawTs = 0;
   width = 1280;
   height = 720;
   dpr = 1;
@@ -3124,7 +3386,7 @@ var RaindropMergeEngine = class {
     if (this.active) this.renderFrame();
   }
   isAnimated() {
-    return this.active && this.intensity !== "off" && !this.reducedMotion;
+    return this.active && this.intensity !== "off" && !this.reducedMotion && this.doc.visibilityState !== "hidden";
   }
   syncLoop() {
     if (!this.isAnimated()) {
@@ -3145,9 +3407,10 @@ var RaindropMergeEngine = class {
         this.rafId = 0;
         return;
       }
-      const dt = Math.min(0.05, Math.max(4e-3, (now - this.lastTs) / 1e3));
-      this.lastTs = now;
-      if (this.doc.visibilityState !== "hidden") {
+      if (now - this.lastDrawTs >= 33) {
+        const dt = Math.min(0.05, Math.max(4e-3, (now - this.lastTs) / 1e3));
+        this.lastTs = now;
+        this.lastDrawTs = now;
         this.drops = stepMergeDrops(this.drops, {
           dt,
           width: this.width,
@@ -3284,8 +3547,252 @@ var RaindropMergeEngine = class {
   }
 };
 
+// src/reading-enhancer.ts
+function estimateReadingTime(text) {
+  const trimmed = text.trim();
+  if (!trimmed) return { chars: 0, words: 0, minutes: 0 };
+  const cjkMatches = trimmed.match(/[\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af]/g);
+  const cjkCount = cjkMatches ? cjkMatches.length : 0;
+  const nonCjk = trimmed.replace(/[\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af]/g, " ");
+  const latinWords = nonCjk.split(/\s+/).filter(Boolean).length;
+  const minutes = Math.max(1, Math.ceil(cjkCount / 320 + latinWords / 210));
+  return {
+    chars: cjkCount + latinWords,
+    words: latinWords,
+    minutes
+  };
+}
+var ReadingEnhancer = class {
+  doc;
+  outlineEnabled;
+  progressEnabled;
+  outlineEl = null;
+  ticksEl = null;
+  menuEl = null;
+  progressBarEl = null;
+  progressPillEl = null;
+  headings = [];
+  scroller = null;
+  mutationObserver = null;
+  refreshTimer = 0;
+  scrollRaf = 0;
+  onScrollBound;
+  constructor(doc, outlineEnabled, progressEnabled) {
+    this.doc = doc;
+    this.outlineEnabled = outlineEnabled;
+    this.progressEnabled = progressEnabled;
+    this.onScrollBound = () => this.scheduleScrollUpdate();
+  }
+  start() {
+    if (typeof window === "undefined") return;
+    this.ensureDom();
+    this.bindScrollerAndObserve();
+    this.refresh();
+  }
+  update(outlineEnabled, progressEnabled) {
+    this.outlineEnabled = outlineEnabled;
+    this.progressEnabled = progressEnabled;
+    if (typeof window === "undefined") return;
+    if (!outlineEnabled && !progressEnabled) {
+      this.dispose();
+      return;
+    }
+    this.ensureDom();
+    this.bindScrollerAndObserve();
+    this.refresh();
+  }
+  ensureDom() {
+    const host = this.doc.body ?? this.doc.documentElement;
+    if (this.outlineEnabled && !this.outlineEl?.isConnected) {
+      const outline = this.doc.createElement("aside");
+      outline.id = "ee-lg-reading-outline";
+      outline.className = "ee-lg-outline";
+      outline.setAttribute("aria-label", "\u6587\u7AE0\u5927\u7EB2\u76EE\u5F55");
+      outline.hidden = true;
+      const ticks = this.doc.createElement("div");
+      ticks.className = "ee-lg-outline__ticks";
+      const menu = this.doc.createElement("nav");
+      menu.className = "ee-lg-outline__menu";
+      outline.append(ticks, menu);
+      host.appendChild(outline);
+      this.outlineEl = outline;
+      this.ticksEl = ticks;
+      this.menuEl = menu;
+    } else if (!this.outlineEnabled && this.outlineEl) {
+      this.outlineEl.remove();
+      this.outlineEl = null;
+      this.ticksEl = null;
+      this.menuEl = null;
+    }
+    if (this.progressEnabled && !this.progressBarEl?.isConnected) {
+      const bar = this.doc.createElement("div");
+      bar.id = "ee-lg-reading-progress-bar";
+      bar.className = "ee-lg-progress-bar";
+      bar.setAttribute("aria-hidden", "true");
+      host.appendChild(bar);
+      this.progressBarEl = bar;
+    } else if (!this.progressEnabled && this.progressBarEl) {
+      this.progressBarEl.remove();
+      this.progressBarEl = null;
+    }
+    if (this.progressEnabled && !this.progressPillEl?.isConnected) {
+      const pill = this.doc.createElement("div");
+      pill.id = "ee-lg-reading-progress-pill";
+      pill.className = "ee-lg-progress-pill";
+      pill.setAttribute("aria-live", "off");
+      pill.hidden = true;
+      host.appendChild(pill);
+      this.progressPillEl = pill;
+    } else if (!this.progressEnabled && this.progressPillEl) {
+      this.progressPillEl.remove();
+      this.progressPillEl = null;
+    }
+  }
+  findEditorAndScroller() {
+    const editorRoot = this.doc.querySelector(".edgeever-workspace-editor");
+    if (!editorRoot) return { editor: null, scroller: null };
+    const prose = editorRoot.querySelector(".ProseMirror") ?? editorRoot;
+    let node = prose;
+    while (node && node !== this.doc.body) {
+      const ov = typeof window !== "undefined" && typeof window.getComputedStyle === "function" ? window.getComputedStyle(node).overflowY : "";
+      if (ov === "auto" || ov === "scroll") {
+        return { editor: prose, scroller: node };
+      }
+      node = node.parentElement;
+    }
+    return { editor: prose, scroller: editorRoot };
+  }
+  bindScrollerAndObserve() {
+    const { scroller } = this.findEditorAndScroller();
+    if (scroller !== this.scroller) {
+      this.scroller?.removeEventListener("scroll", this.onScrollBound);
+      this.scroller = scroller;
+      this.scroller?.addEventListener("scroll", this.onScrollBound, { passive: true });
+    }
+    if (!this.mutationObserver && typeof MutationObserver !== "undefined") {
+      this.mutationObserver = new MutationObserver(() => {
+        if (this.refreshTimer) return;
+        this.refreshTimer = window.setTimeout(() => {
+          this.refreshTimer = 0;
+          this.refresh();
+        }, 280);
+      });
+      this.mutationObserver.observe(this.doc.body ?? this.doc.documentElement, {
+        childList: true,
+        subtree: true
+      });
+    }
+  }
+  refresh() {
+    const { editor, scroller } = this.findEditorAndScroller();
+    if (scroller !== this.scroller) {
+      this.scroller?.removeEventListener("scroll", this.onScrollBound);
+      this.scroller = scroller;
+      this.scroller?.addEventListener("scroll", this.onScrollBound, { passive: true });
+    }
+    if (this.outlineEnabled && this.outlineEl && this.ticksEl && this.menuEl) {
+      const nodes = editor ? Array.from(editor.querySelectorAll("h1, h2, h3, h4")) : [];
+      this.headings = nodes.map((el, idx) => ({
+        id: `ee-lg-h-${idx}`,
+        level: Number(el.tagName.slice(1)) || 2,
+        text: (el.textContent ?? "").trim(),
+        el
+      })).filter((h) => h.text.length > 0);
+      if (this.headings.length < 2) {
+        this.outlineEl.hidden = true;
+      } else {
+        this.outlineEl.hidden = false;
+        this.ticksEl.textContent = "";
+        this.menuEl.textContent = "";
+        const fragTicks = this.doc.createDocumentFragment();
+        const fragMenu = this.doc.createDocumentFragment();
+        for (const h of this.headings) {
+          const tick = this.doc.createElement("span");
+          tick.className = "ee-lg-outline__tick";
+          tick.dataset.level = String(h.level);
+          fragTicks.appendChild(tick);
+          const btn = this.doc.createElement("button");
+          btn.type = "button";
+          btn.className = "ee-lg-outline__item";
+          btn.dataset.level = String(h.level);
+          btn.textContent = h.text;
+          btn.addEventListener("click", () => {
+            h.el.scrollIntoView({ behavior: "smooth", block: "start" });
+          });
+          fragMenu.appendChild(btn);
+        }
+        this.ticksEl.appendChild(fragTicks);
+        this.menuEl.appendChild(fragMenu);
+      }
+    }
+    this.updateScrollUi(editor);
+  }
+  scheduleScrollUpdate() {
+    if (this.scrollRaf) return;
+    this.scrollRaf = requestAnimationFrame(() => {
+      this.scrollRaf = 0;
+      const { editor } = this.findEditorAndScroller();
+      this.updateScrollUi(editor);
+    });
+  }
+  updateScrollUi(editor) {
+    if (!this.progressEnabled || !this.progressBarEl || !this.progressPillEl) return;
+    if (!editor || !this.scroller) {
+      this.progressBarEl.style.transform = "scaleX(0)";
+      this.progressPillEl.hidden = true;
+      return;
+    }
+    const maxScroll = Math.max(0, this.scroller.scrollHeight - this.scroller.clientHeight);
+    const pct = maxScroll > 8 ? Math.max(0, Math.min(100, Math.round(this.scroller.scrollTop / maxScroll * 100))) : 100;
+    this.progressBarEl.style.transform = `scaleX(${(pct / 100).toFixed(4)})`;
+    const metrics = estimateReadingTime(editor.textContent ?? "");
+    if (metrics.chars < 30) {
+      this.progressPillEl.hidden = true;
+      return;
+    }
+    this.progressPillEl.hidden = false;
+    this.progressPillEl.textContent = `${pct}% \xB7 \u7EA6 ${metrics.minutes} \u5206\u949F`;
+    if (this.outlineEnabled && this.menuEl && this.headings.length >= 2) {
+      const topLine = this.scroller.getBoundingClientRect().top + 80;
+      let activeIdx = 0;
+      for (let i = 0; i < this.headings.length; i++) {
+        if (this.headings[i].el.getBoundingClientRect().top <= topLine) {
+          activeIdx = i;
+        }
+      }
+      const items = this.menuEl.querySelectorAll(".ee-lg-outline__item");
+      const ticks = this.ticksEl?.querySelectorAll(".ee-lg-outline__tick");
+      items.forEach((el, idx) => el.setAttribute("data-active", String(idx === activeIdx)));
+      ticks?.forEach((el, idx) => el.setAttribute("data-active", String(idx === activeIdx)));
+    }
+  }
+  dispose() {
+    if (this.refreshTimer) {
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = 0;
+    }
+    if (this.scrollRaf) {
+      cancelAnimationFrame(this.scrollRaf);
+      this.scrollRaf = 0;
+    }
+    this.mutationObserver?.disconnect();
+    this.mutationObserver = null;
+    this.scroller?.removeEventListener("scroll", this.onScrollBound);
+    this.scroller = null;
+    this.headings = [];
+    this.outlineEl?.remove();
+    this.outlineEl = null;
+    this.ticksEl = null;
+    this.menuEl = null;
+    this.progressBarEl?.remove();
+    this.progressBarEl = null;
+    this.progressPillEl?.remove();
+    this.progressPillEl = null;
+  }
+};
+
 // src/scan-effect.ts
-var smoothstep = (v, a, b) => {
+var smoothstep2 = (v, a, b) => {
   const x = Math.min(1, Math.max(0, (v - a) / (b - a)));
   return x * x * (3 - 2 * x);
 };
@@ -3294,10 +3801,10 @@ function computeScanPose(elapsedSec, reducedMotion = false) {
     return { beam: 0, reveal: 1, alpha: 0, detail: 1, finished: true };
   }
   const t = Math.max(0, elapsedSec);
-  const reveal = smoothstep(t, 0.1, 0.96);
-  const beam = smoothstep(t, 0, 0.16) * (1 - smoothstep(t, 0.8, 0.96));
-  const detail = smoothstep(t, 0.22, 0.98);
-  const alpha = smoothstep(t, 0, 0.12) * (1 - smoothstep(t, 0.86, 1.02));
+  const reveal = smoothstep2(t, 0.1, 0.96);
+  const beam = smoothstep2(t, 0, 0.16) * (1 - smoothstep2(t, 0.8, 0.96));
+  const detail = smoothstep2(t, 0.22, 0.98);
+  const alpha = smoothstep2(t, 0, 0.12) * (1 - smoothstep2(t, 0.86, 1.02));
   return { beam, reveal, alpha, detail, finished: false };
 }
 var OpticalScanController = class {
@@ -3415,7 +3922,7 @@ function ensureFallbackStyles(pluginId) {
   if (typeof document === "undefined") return null;
   const hostStyle = document.querySelector(`style[data-edgeever-plugin-style="${pluginId}"]`);
   if (hostStyle) return null;
-  const css = true ? '/* ==========================================================================\n * EdgeEver Liquid Glass v3.0 \u2014 Pure Colorless Optical Glass & Real Rain Window\n * Strictly achromatic, authentic transparent glass material (zero rainbow / zero neon).\n * ========================================================================== */\n\nhtml[data-ee-lg-active="true"] {\n  /* StyleKit Neutral Glass Anchors */\n  --color-paper: #ECEFF2;\n  --color-ink: #161A1E;\n  --color-glass-scene: #25414A;\n  --color-glass-mist: #E6EAEE;\n  --color-glass-glint: #FFFFFF;\n  --color-focus: #557B79;\n\n  --ee-lg-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", ui-sans-serif, system-ui, sans-serif;\n  --ee-lg-radius-pill: 999px;\n  --ee-lg-radius-pane: 24px;\n  --ee-lg-radius-card: 18px;\n  --ee-lg-radius-menu: 24px;\n\n  /* True Clear Glass Panels (Light: crisp transparent glass, lower opacity & lighter blur) */\n  --ee-lg-pane-sidebar-bg: rgba(255, 255, 255, 0.19);\n  --ee-lg-pane-list-bg: rgba(255, 255, 255, 0.24);\n  --ee-lg-pane-editor-bg: rgba(252, 253, 254, 0.50);\n  --ee-lg-pane-blur: 7px;\n  --ee-lg-pane-sat: 1.06;\n\n  --surface-clear-glass: rgba(255, 255, 255, 0.20);\n  --surface-clear-glass-on-light: rgba(255, 255, 255, 0.32);\n  --surface-tinted-glass: rgba(248, 250, 252, 0.78);\n  --surface-solid-content: rgba(250, 251, 252, 0.94);\n\n  /* Crisp Optical Glass Cut-Edge Specular Highlights (pure white / neutral shadow only) */\n  --ee-lg-pane-border: rgba(255, 255, 255, 0.62);\n  --ee-lg-pane-shadow:\n    0 18px 42px rgba(12, 18, 24, 0.14),\n    0 2px 6px rgba(12, 18, 24, 0.06),\n    inset 0 1px 0 rgba(255, 255, 255, 0.92),\n    inset 1px 0 0 rgba(255, 255, 255, 0.48),\n    inset 0 -1px 0 rgba(22, 28, 34, 0.08);\n\n  --ee-lg-shadow-floating:\n    0 10px 26px rgba(12, 18, 24, 0.14),\n    inset 0 1px 0 rgba(255, 255, 255, 0.92),\n    inset 0 0 0 1px rgba(255, 255, 255, 0.42),\n    inset 0 -1px 0 rgba(20, 26, 32, 0.10);\n\n  --ee-lg-shadow-transient:\n    0 22px 52px rgba(10, 14, 18, 0.22),\n    inset 0 1px 0 rgba(255, 255, 255, 0.90),\n    inset 0 0 0 1px rgba(255, 255, 255, 0.36);\n\n  --ee-lg-shadow-card-active:\n    0 8px 20px rgba(12, 18, 24, 0.10),\n    inset 0 1px 0 rgba(255, 255, 255, 0.94),\n    inset 0 0 0 1px rgba(22, 28, 34, 0.10);\n\n  /* StyleKit Tactile Spring Curves */\n  --ee-lg-press-duration: 110ms;\n  --ee-lg-spring-duration: 420ms;\n  --ee-lg-spring-ease: cubic-bezier(0.22, 1.32, 0.36, 1);\n\n  /* EdgeEver Host Workspace Variables (Strictly Achromatic Light Glass) */\n  --workspace-canvas: transparent;\n  --workspace-sidebar: var(--ee-lg-pane-sidebar-bg);\n  --workspace-memo-list: var(--ee-lg-pane-list-bg);\n  --workspace-editor: var(--ee-lg-pane-editor-bg);\n  --workspace-divider: rgba(255, 255, 255, 0.44);\n  --workspace-memo-divider: rgba(20, 26, 32, 0.08);\n  --workspace-selection: rgba(255, 255, 255, 0.62);\n  --workspace-sidebar-selection: rgba(255, 255, 255, 0.54);\n  --workspace-hover: rgba(255, 255, 255, 0.38);\n\n  --foreground: 210 14% 11%;\n  --card: 210 20% 98%;\n  --card-foreground: 210 14% 11%;\n  --popover: 210 20% 97%;\n  --popover-foreground: 210 14% 11%;\n  --ring: 177 18% 41%;\n\n  /* Neutral Graphite Accent (no flashy rainbow or neon buttons) */\n  --brand-green: #2B333A;\n  --brand-green-hover: #181E24;\n  --brand-green-muted: rgba(32, 40, 48, 0.10);\n  --brand-green-soft: rgba(255, 255, 255, 0.45);\n  --brand-green-border: rgba(32, 40, 48, 0.20);\n  --brand-green-text: #1F262C;\n  --brand-green-rgb: 43 51 58;\n  --brand-green-hover-rgb: 24 30 36;\n\n  --edgeever-theme-create-memo-button-start: #2A3138;\n  --edgeever-theme-create-memo-button-end: #171C21;\n  --edgeever-theme-create-memo-button-foreground: #FFFFFF;\n\n  --tooltip-bg: rgba(248, 250, 252, 0.90);\n  --tooltip-fg: #161A1E;\n  --tooltip-border: rgba(255, 255, 255, 0.72);\n  --tooltip-shadow: var(--ee-lg-shadow-floating);\n\n  font-family: var(--ee-lg-font-sans);\n}\n\n/* Clarity Presets (Light) */\nhtml[data-ee-lg-active="true"][data-ee-lg-clarity="ultra-clear"] {\n  --ee-lg-pane-sidebar-bg: rgba(255, 255, 255, 0.11);\n  --ee-lg-pane-list-bg: rgba(255, 255, 255, 0.15);\n  --ee-lg-pane-editor-bg: rgba(255, 255, 255, 0.36);\n  --ee-lg-pane-blur: 3.5px;\n  --ee-lg-pane-sat: 1.03;\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-clarity="balanced"] {\n  --ee-lg-pane-sidebar-bg: rgba(255, 255, 255, 0.36);\n  --ee-lg-pane-list-bg: rgba(255, 255, 255, 0.44);\n  --ee-lg-pane-editor-bg: rgba(252, 253, 254, 0.72);\n  --ee-lg-pane-blur: 14px;\n  --ee-lg-pane-sat: 1.08;\n}\n\n/* Dark Mode: Smoked Obsidian Rain Window (purely neutral charcoal & crisp silver speculars) */\nhtml.dark[data-ee-lg-active="true"] {\n  --color-paper: #0D1115;\n  --color-ink: #F4F7FA;\n  --color-glass-scene: #182026;\n  --color-glass-mist: #1C2228;\n  --color-focus: #AEBEC4;\n\n  --ee-lg-pane-sidebar-bg: rgba(12, 16, 20, 0.26);\n  --ee-lg-pane-list-bg: rgba(14, 18, 22, 0.30);\n  --ee-lg-pane-editor-bg: rgba(12, 16, 20, 0.46);\n  --ee-lg-pane-blur: 7px;\n  --ee-lg-pane-sat: 1.05;\n\n  --surface-clear-glass: rgba(255, 255, 255, 0.09);\n  --surface-clear-glass-on-light: rgba(22, 27, 32, 0.42);\n  --surface-tinted-glass: rgba(18, 22, 27, 0.78);\n  --surface-solid-content: rgba(18, 22, 27, 0.94);\n\n  --ee-lg-pane-border: rgba(255, 255, 255, 0.16);\n  --ee-lg-pane-shadow:\n    0 24px 56px rgba(0, 0, 0, 0.58),\n    inset 0 1px 0 rgba(255, 255, 255, 0.28),\n    inset 1px 0 0 rgba(255, 255, 255, 0.12),\n    inset 0 -1px 0 rgba(0, 0, 0, 0.36);\n\n  --ee-lg-shadow-floating:\n    0 12px 32px rgba(0, 0, 0, 0.50),\n    inset 0 1px 0 rgba(255, 255, 255, 0.36),\n    inset 0 0 0 1px rgba(255, 255, 255, 0.14),\n    inset 0 -1px 0 rgba(0, 0, 0, 0.32);\n\n  --ee-lg-shadow-transient:\n    0 26px 60px rgba(0, 0, 0, 0.66),\n    inset 0 1px 0 rgba(255, 255, 255, 0.32),\n    inset 0 0 0 1px rgba(255, 255, 255, 0.14);\n\n  --ee-lg-shadow-card-active:\n    0 10px 26px rgba(0, 0, 0, 0.42),\n    inset 0 1px 0 rgba(255, 255, 255, 0.28),\n    inset 0 0 0 1px rgba(255, 255, 255, 0.18);\n\n  --workspace-canvas: transparent;\n  --workspace-sidebar: var(--ee-lg-pane-sidebar-bg);\n  --workspace-memo-list: var(--ee-lg-pane-list-bg);\n  --workspace-editor: var(--ee-lg-pane-editor-bg);\n  --workspace-divider: rgba(255, 255, 255, 0.11);\n  --workspace-memo-divider: rgba(255, 255, 255, 0.07);\n  --workspace-selection: rgba(255, 255, 255, 0.13);\n  --workspace-sidebar-selection: rgba(255, 255, 255, 0.14);\n  --workspace-hover: rgba(255, 255, 255, 0.08);\n\n  --foreground: 210 20% 95%;\n  --card: 212 16% 11%;\n  --card-foreground: 210 20% 95%;\n  --popover: 212 16% 12%;\n  --popover-foreground: 210 20% 95%;\n  --ring: 205 16% 74%;\n\n  --brand-green: #DCE3E8;\n  --brand-green-hover: #FFFFFF;\n  --brand-green-muted: rgba(255, 255, 255, 0.12);\n  --brand-green-soft: rgba(255, 255, 255, 0.08);\n  --brand-green-border: rgba(255, 255, 255, 0.22);\n  --brand-green-text: #EDF1F4;\n  --brand-green-rgb: 220 227 232;\n  --brand-green-hover-rgb: 255 255 255;\n\n  --edgeever-theme-create-memo-button-start: #F2F5F8;\n  --edgeever-theme-create-memo-button-end: #CFD6DC;\n  --edgeever-theme-create-memo-button-foreground: #12161A;\n\n  --tooltip-bg: rgba(18, 22, 27, 0.90);\n  --tooltip-fg: #F2F5F8;\n  --tooltip-border: rgba(255, 255, 255, 0.18);\n}\n\nhtml.dark[data-ee-lg-active="true"][data-ee-lg-clarity="ultra-clear"] {\n  --ee-lg-pane-sidebar-bg: rgba(10, 14, 18, 0.15);\n  --ee-lg-pane-list-bg: rgba(12, 16, 20, 0.19);\n  --ee-lg-pane-editor-bg: rgba(10, 14, 18, 0.34);\n  --ee-lg-pane-blur: 3.5px;\n  --ee-lg-pane-sat: 1.03;\n}\n\nhtml.dark[data-ee-lg-active="true"][data-ee-lg-clarity="balanced"] {\n  --ee-lg-pane-sidebar-bg: rgba(12, 16, 20, 0.44);\n  --ee-lg-pane-list-bg: rgba(14, 18, 22, 0.50);\n  --ee-lg-pane-editor-bg: rgba(12, 16, 20, 0.68);\n  --ee-lg-pane-blur: 14px;\n  --ee-lg-pane-sat: 1.06;\n}\n\n/* ==========================================================================\n * Clean Neutral Base Canvas (No Fake Procedural Backdrop)\n * Reveals custom imported background image when present (z-index: 0)\n * ========================================================================== */\n\nhtml[data-ee-lg-active="true"],\nhtml[data-ee-lg-active="true"] body {\n  background: #F2F4F7;\n}\n\nhtml.dark[data-ee-lg-active="true"],\nhtml.dark[data-ee-lg-active="true"] body {\n  background: #121519;\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-has-bg="true"],\nhtml[data-ee-lg-active="true"][data-ee-lg-has-bg="true"] body,\nhtml.dark[data-ee-lg-active="true"][data-ee-lg-has-bg="true"],\nhtml.dark[data-ee-lg-active="true"][data-ee-lg-has-bg="true"] body,\nhtml[data-ee-lg-active="true"][data-edgeever-window-transparent="true"],\nhtml[data-ee-lg-active="true"][data-edgeever-window-transparent="true"] body,\nhtml.dark[data-ee-lg-active="true"][data-edgeever-window-transparent="true"],\nhtml.dark[data-ee-lg-active="true"][data-edgeever-window-transparent="true"] body {\n  background: transparent !important;\n  background-color: transparent !important;\n}\n\nhtml[data-ee-lg-active="true"] #root {\n  position: relative;\n  z-index: 1;\n  background: transparent !important;\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-shell {\n  background: transparent !important;\n  color: var(--color-ink);\n}\n\n/* Keep non-workspace routes (/plugins, /settings) transparent so opening Plugin Settings\n * never flashes back to an opaque white/slate backdrop covering the glass & weather layer. */\nhtml[data-ee-lg-active="true"] #root > div[class*="bg-"],\nhtml[data-ee-lg-active="true"] #root > div[class*="min-h-"],\nhtml[data-ee-lg-active="true"] #root > main,\nhtml[data-ee-lg-active="true"] #root > div > main[class*="bg-"] {\n  background-color: transparent !important;\n  background-image: none !important;\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [class*="bg-white"],\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [class*="bg-slate-50"],\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [class*="bg-slate-100"],\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [class*="bg-background"] {\n  background-color: transparent !important;\n}\n\n/* Keep interactive inputs, buttons, tooltips, and dialogs readable even at 0% panel opacity */\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [role="dialog"],\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [role="menu"],\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [role="tooltip"],\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [role="listbox"] {\n  background-color: var(--surface-tinted-glass) !important;\n}\n\nhtml[data-ee-lg-active="true"]:not([data-ee-lg-opacity="0"]) #root main > div[class*="rounded"][class*="border"],\nhtml[data-ee-lg-active="true"]:not([data-ee-lg-opacity="0"]) #root > div > div[class*="max-w-"] > div[class*="rounded"][class*="border"] {\n  background-color: var(--ee-lg-pane-editor-bg) !important;\n  backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));\n  -webkit-backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));\n}\n\n/* ==========================================================================\n * Floating Three-Pane Pure Optical Glass Architecture\n * ========================================================================== */\n\n@media (min-width: 1024px) {\n  html[data-ee-lg-active="true"] .edgeever-workspace-grid--editor,\n  html[data-ee-lg-active="true"] .edgeever-workspace-grid--single-right,\n  html[data-ee-lg-active="true"] .edgeever-workspace-grid--memo-and-editor {\n    padding: 14px;\n    gap: 14px;\n    box-sizing: border-box;\n  }\n\n  html[data-ee-lg-active="true"] .edgeever-workspace-sidebar,\n  html[data-ee-lg-active="true"] .edgeever-workspace-memo-list,\n  html[data-ee-lg-active="true"] .edgeever-workspace-editor {\n    border-radius: var(--ee-lg-radius-pane);\n    border: 1px solid var(--ee-lg-pane-border) !important;\n    box-shadow: var(--ee-lg-pane-shadow);\n    overflow: hidden;\n  }\n}\n\n/* Subtle diagonal glass sheen reflection across panes (achromatic pure white only) */\nhtml[data-ee-lg-active="true"] .edgeever-workspace-sidebar {\n  background:\n    linear-gradient(155deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0) 42%),\n    var(--ee-lg-pane-sidebar-bg) !important;\n  backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));\n  -webkit-backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));\n}\n\nhtml.dark[data-ee-lg-active="true"] .edgeever-workspace-sidebar {\n  background:\n    linear-gradient(155deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 40%),\n    var(--ee-lg-pane-sidebar-bg) !important;\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-sidebar-footer {\n  background: transparent !important;\n  border-top: 1px solid var(--workspace-divider);\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list {\n  background:\n    linear-gradient(155deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 38%),\n    var(--ee-lg-pane-list-bg) !important;\n  backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));\n  -webkit-backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));\n}\n\nhtml.dark[data-ee-lg-active="true"] .edgeever-workspace-memo-list {\n  background:\n    linear-gradient(155deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0) 38%),\n    var(--ee-lg-pane-list-bg) !important;\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-editor {\n  background: var(--ee-lg-pane-editor-bg) !important;\n  backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));\n  -webkit-backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));\n}\n\n/* At 0% opacity, panels become strictly crystal-clear transparent glass with zero frosted haze */\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-sidebar,\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-memo-list,\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-editor {\n  background: transparent !important;\n  backdrop-filter: none !important;\n  -webkit-backdrop-filter: none !important;\n}\n\n/* Keep editor & mind-map canvas translucent so the real rain glass subtly shines through */\nhtml[data-ee-lg-active="true"] {\n  --edgeever-diagram-canvas: transparent;\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-editor > div,\nhtml[data-ee-lg-active="true"] .edgeever-workspace-editor .edgeever-diagram-scroller,\nhtml[data-ee-lg-active="true"] .edgeever-workspace-editor .edgeever-diagram-canvas,\nhtml[data-ee-lg-active="true"] .edgeever-workspace-editor .x6-graph-scroller-content,\nhtml[data-ee-lg-active="true"] .edgeever-workspace-editor .edgeever-editor {\n  background-color: transparent !important;\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-editor .ProseMirror {\n  color: var(--color-ink);\n}\n\n/* Deepened high-contrast typography tokens inside transparent sidebar & memo list\n * so note titles, excerpts, timestamps, and tags stay crisp and never wash out to gray. */\nhtml[data-ee-lg-active="true"] .edgeever-workspace-sidebar,\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list {\n  --slate-950-rgb: 10 14 18;\n  --slate-900-rgb: 14 19 24;\n  --slate-800-rgb: 22 28 34;\n  --slate-700-rgb: 30 37 44;\n  --slate-600-rgb: 40 48 56;\n  --slate-500-rgb: 52 61 70;\n  --slate-400-rgb: 72 82 92;\n  --muted-foreground: 208 16% 24%;\n}\n\nhtml.dark[data-ee-lg-active="true"] .edgeever-workspace-sidebar,\nhtml.dark[data-ee-lg-active="true"] .edgeever-workspace-memo-list {\n  --slate-950-rgb: 252 254 255;\n  --slate-900-rgb: 246 249 252;\n  --slate-800-rgb: 236 241 246;\n  --slate-700-rgb: 224 231 238;\n  --slate-600-rgb: 210 219 228;\n  --slate-500-rgb: 194 205 216;\n  --slate-400-rgb: 176 188 200;\n  --muted-foreground: 210 18% 80%;\n}\n\n/* Clean Transparent Glass Note Cards */\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list article {\n  border-radius: var(--ee-lg-radius-card);\n  margin: 4px 8px;\n  border: 1px solid transparent;\n  transition: background-color 180ms ease, box-shadow 200ms ease, border-color 180ms ease;\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list article h2,\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list article h3,\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list article [class*="font-semibold"],\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list article [class*="font-medium"] {\n  color: rgb(var(--slate-950-rgb));\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list article p {\n  color: rgb(var(--slate-700-rgb));\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list article:hover {\n  background: rgba(255, 255, 255, 0.24);\n  border-color: rgba(255, 255, 255, 0.48);\n}\n\nhtml.dark[data-ee-lg-active="true"] .edgeever-workspace-memo-list article:hover {\n  background: rgba(255, 255, 255, 0.06);\n  border-color: rgba(255, 255, 255, 0.14);\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list .edgeever-workspace-selection,\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list .edgeever-workspace-selection-desktop {\n  background: var(--ee-lg-card-active-bg, rgba(255, 255, 255, 0.42)) !important;\n  border-color: rgba(255, 255, 255, 0.78) !important;\n  box-shadow: var(--ee-lg-shadow-card-active);\n}\n\nhtml.dark[data-ee-lg-active="true"] .edgeever-workspace-memo-list .edgeever-workspace-selection,\nhtml.dark[data-ee-lg-active="true"] .edgeever-workspace-memo-list .edgeever-workspace-selection-desktop {\n  background: var(--ee-lg-card-active-bg, rgba(255, 255, 255, 0.10)) !important;\n  border-color: rgba(255, 255, 255, 0.24) !important;\n  box-shadow: var(--ee-lg-shadow-card-active);\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-sidebar .edgeever-workspace-selection {\n  border-radius: 12px;\n  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.68), 0 4px 12px rgba(10, 14, 18, 0.08);\n}\n\nhtml.dark[data-ee-lg-active="true"] .edgeever-workspace-sidebar .edgeever-workspace-selection {\n  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 12px rgba(0, 0, 0, 0.34);\n}\n\n/* ==========================================================================\n * Level 1: Clear Liquid Glass Controls (Real SVG Displacement + 1px Specular Edge)\n * ========================================================================== */\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-pos-rel="true"] {\n  position: relative;\n}\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="clear-bar"],\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="clear-button"] {\n  border-radius: var(--ee-lg-radius-pill) !important;\n  background-color: var(--surface-clear-glass-on-light);\n  border: 1px solid rgba(255, 255, 255, 0.56);\n  box-shadow: var(--ee-lg-shadow-floating);\n  backdrop-filter: var(--ee-lg-filter, blur(10px) saturate(1.12));\n  -webkit-backdrop-filter: blur(10px) saturate(1.12);\n  transition:\n    transform var(--ee-lg-spring-duration) var(--ee-lg-spring-ease),\n    box-shadow 220ms ease,\n    background-color 220ms ease,\n    border-color 220ms ease;\n}\n\n/* Pure white directional 1px glass bevel glint tracking pointer */\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="clear-bar"]::before,\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="clear-button"]::before {\n  content: "";\n  position: absolute;\n  inset: 0;\n  border-radius: inherit;\n  padding: 1px;\n  pointer-events: none;\n  background: linear-gradient(\n    var(--ee-lg-glint-angle, 155deg),\n    rgba(255, 255, 255, 0.92) 0%,\n    rgba(255, 255, 255, 0.22) 34%,\n    rgba(255, 255, 255, 0.03) 68%,\n    rgba(255, 255, 255, 0.42) 100%\n  );\n  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);\n  -webkit-mask-composite: xor;\n  mask-composite: exclude;\n  opacity: 0.94;\n}\n\nhtml.dark[data-ee-lg-active="true"] [data-ee-lg-role="clear-bar"],\nhtml.dark[data-ee-lg-active="true"] [data-ee-lg-role="clear-button"] {\n  background-color: var(--surface-clear-glass);\n  border-color: rgba(255, 255, 255, 0.22);\n  color: #FFFFFF;\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-create-memo-split {\n  min-height: 44px;\n  padding-inline: 4px;\n}\n\nhtml[data-ee-lg-active="true"] #edgeever-notebook-sidebar nav[aria-label][data-ee-lg-role="clear-bar"] {\n  padding: 4px 6px;\n  margin-inline: 8px;\n  margin-top: 6px;\n}\n\nhtml[data-ee-lg-active="true"] #edgeever-notebook-sidebar nav[aria-label] > [data-ee-lg-role="clear-button"] {\n  background-color: transparent;\n  border-color: transparent;\n  box-shadow: none;\n  backdrop-filter: none;\n  -webkit-backdrop-filter: none;\n  min-width: 34px;\n  min-height: 34px;\n}\n\nhtml[data-ee-lg-active="true"] #edgeever-notebook-sidebar nav[aria-label] > [data-ee-lg-role="clear-button"]::before {\n  display: none;\n}\n\nhtml[data-ee-lg-active="true"] #edgeever-notebook-sidebar nav[aria-label] > [data-ee-lg-role="clear-button"]:hover {\n  background-color: rgba(255, 255, 255, 0.56);\n  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88);\n}\n\nhtml.dark[data-ee-lg-active="true"] #edgeever-notebook-sidebar nav[aria-label] > [data-ee-lg-role="clear-button"]:hover {\n  background-color: rgba(255, 255, 255, 0.14);\n}\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-tactile="true"][data-ee-lg-pressed="true"] {\n  transition-duration: var(--ee-lg-press-duration);\n  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);\n  transform: translate3d(var(--ee-lg-drag-tx, 0px), 0, 0)\n    scaleX(var(--ee-lg-drag-sx, 0.96))\n    scaleY(var(--ee-lg-drag-sy, 0.96));\n}\n\n/* ==========================================================================\n * Level 2: Neutral Tinted Glass (Search Capsule, Transient Menus & Dialogs)\n * ========================================================================== */\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="search"] {\n  min-height: 44px;\n  border-radius: var(--ee-lg-radius-pill) !important;\n  background-color: rgba(255, 255, 255, 0.50) !important;\n  border: 1px solid rgba(255, 255, 255, 0.70);\n  box-shadow:\n    0 6px 18px rgba(12, 18, 24, 0.08),\n    inset 0 1px 0 rgba(255, 255, 255, 0.92);\n  backdrop-filter: var(--ee-lg-filter, blur(12px) saturate(1.10));\n  -webkit-backdrop-filter: blur(12px) saturate(1.10);\n  padding-inline: 14px;\n  transition: box-shadow 180ms ease, border-color 180ms ease, background-color 180ms ease;\n}\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="search"] input {\n  color: var(--color-ink);\n  background: transparent !important;\n}\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="search"] input::placeholder {\n  color: rgba(22, 26, 30, 0.54);\n}\n\nhtml.dark[data-ee-lg-active="true"] [data-ee-lg-role="search"] {\n  background-color: rgba(255, 255, 255, 0.07) !important;\n  border-color: rgba(255, 255, 255, 0.18);\n  box-shadow:\n    0 8px 22px rgba(0, 0, 0, 0.36),\n    inset 0 1px 0 rgba(255, 255, 255, 0.24);\n}\n\nhtml.dark[data-ee-lg-active="true"] [data-ee-lg-role="search"] input::placeholder {\n  color: rgba(242, 245, 248, 0.56);\n}\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="search"]:focus-within {\n  outline: 2px solid var(--color-focus);\n  outline-offset: 2px;\n  border-color: var(--color-focus);\n}\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="tinted-menu"] {\n  border-radius: 22px !important;\n  background-color: var(--surface-tinted-glass) !important;\n  border: 1px solid rgba(255, 255, 255, 0.68) !important;\n  box-shadow: var(--ee-lg-shadow-transient) !important;\n  backdrop-filter: var(--ee-lg-filter, blur(18px) saturate(1.12));\n  -webkit-backdrop-filter: blur(18px) saturate(1.12);\n  color: var(--color-ink);\n  padding: 6px;\n}\n\nhtml.dark[data-ee-lg-active="true"] [data-ee-lg-role="tinted-menu"] {\n  border-color: rgba(255, 255, 255, 0.18) !important;\n  color: #F2F5F8;\n}\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="tinted-menu"] [role="menuitem"],\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="tinted-menu"] [role="option"] {\n  min-height: 36px;\n  border-radius: 12px;\n  padding-inline: 10px;\n}\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="tinted-dialog"] {\n  border-radius: var(--ee-lg-radius-menu) !important;\n  background-color: rgba(248, 250, 252, 0.84) !important;\n  border: 1px solid rgba(255, 255, 255, 0.74) !important;\n  box-shadow: var(--ee-lg-shadow-transient) !important;\n  backdrop-filter: var(--ee-lg-filter, blur(20px) saturate(1.10));\n  -webkit-backdrop-filter: blur(20px) saturate(1.10);\n}\n\nhtml.dark[data-ee-lg-active="true"] [data-ee-lg-role="tinted-dialog"] {\n  background-color: rgba(16, 20, 25, 0.84) !important;\n  border-color: rgba(255, 255, 255, 0.18) !important;\n}\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="clear-bar"]:focus-visible,\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="clear-button"]:focus-visible,\nhtml[data-ee-lg-active="true"] .ee-lg-inspector button:focus-visible,\nhtml[data-ee-lg-active="true"] .ee-lg-inspector input:focus-visible {\n  outline: 2px solid var(--color-focus) !important;\n  outline-offset: 2px !important;\n}\n\n/* ==========================================================================\n * Explicit Frosted Mode & Accessibility Fallbacks\n * ========================================================================== */\n\nhtml[data-ee-lg-active="true"][data-ee-lg-engine="frost"] [data-ee-lg-role="clear-bar"],\nhtml[data-ee-lg-active="true"][data-ee-lg-engine="frost"] [data-ee-lg-role="clear-button"],\nhtml[data-ee-lg-active="true"] [data-ee-lg-override-mode="frosted"] {\n  backdrop-filter: blur(18px) saturate(1.06) !important;\n  -webkit-backdrop-filter: blur(18px) saturate(1.06) !important;\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] [data-ee-lg-role],\nhtml[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] .edgeever-workspace-sidebar,\nhtml[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] .edgeever-workspace-memo-list,\nhtml[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] .edgeever-workspace-editor {\n  backdrop-filter: none !important;\n  -webkit-backdrop-filter: none !important;\n  background: var(--surface-solid-content) !important;\n  border-color: rgba(22, 26, 30, 0.2) !important;\n}\n\n@media (prefers-reduced-transparency: reduce) {\n  html[data-ee-lg-active="true"] [data-ee-lg-role],\n  html[data-ee-lg-active="true"] .edgeever-workspace-sidebar,\n  html[data-ee-lg-active="true"] .edgeever-workspace-memo-list,\n  html[data-ee-lg-active="true"] .edgeever-workspace-editor {\n    backdrop-filter: none !important;\n    -webkit-backdrop-filter: none !important;\n    background: var(--surface-solid-content) !important;\n    border-color: rgba(22, 26, 30, 0.2) !important;\n  }\n}\n\n@media (prefers-reduced-motion: reduce) {\n  html[data-ee-lg-active="true"] [data-ee-lg-role],\n  html[data-ee-lg-active="true"] [data-ee-lg-tactile="true"],\n  html[data-ee-lg-active="true"] .ee-lg-demo-bar__thumb {\n    transition: none !important;\n    transform: none !important;\n  }\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-reduced-motion="true"] [data-ee-lg-tactile="true"] {\n  transition: none !important;\n  transform: none !important;\n}\n\n@media (forced-colors: active) {\n  html[data-ee-lg-active="true"] [data-ee-lg-role],\n  html[data-ee-lg-active="true"] .edgeever-workspace-sidebar,\n  html[data-ee-lg-active="true"] .edgeever-workspace-memo-list,\n  html[data-ee-lg-active="true"] .edgeever-workspace-editor {\n    backdrop-filter: none !important;\n    background: Canvas !important;\n    color: CanvasText !important;\n    border: 1px solid ButtonText !important;\n    box-shadow: none !important;\n  }\n}\n\n/* ==========================================================================\n * Pure Glass & Rain Window Optical Inspector\n * ========================================================================== */\n\n.ee-lg-inspector {\n  display: flex;\n  flex-direction: column;\n  gap: 14px;\n  color: var(--color-ink, #161A1E);\n  font-family: var(--ee-lg-font-sans);\n}\n\n.ee-lg-inspector__header {\n  display: flex;\n  flex-wrap: wrap;\n  justify-content: space-between;\n  align-items: flex-start;\n  gap: 10px;\n}\n\n.ee-lg-inspector__title {\n  margin: 0;\n  font-size: 18px;\n  font-weight: 600;\n  letter-spacing: -0.02em;\n}\n\n.ee-lg-inspector__subtitle {\n  margin: 4px 0 0;\n  font-size: 12.5px;\n  line-height: 1.5;\n  opacity: 0.76;\n}\n\n.ee-lg-inspector__badges {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 6px;\n}\n\n.ee-lg-badge {\n  display: inline-flex;\n  align-items: center;\n  padding: 4px 10px;\n  border-radius: 999px;\n  font-size: 11.5px;\n  font-weight: 500;\n  background: rgba(22, 26, 30, 0.08);\n  color: var(--color-ink, #161A1E);\n}\n\nhtml.dark .ee-lg-badge {\n  background: rgba(255, 255, 255, 0.12);\n  color: #F2F5F8;\n}\n\n.ee-lg-inspector__toolbar {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n}\n\n.ee-lg-control-row {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 8px;\n}\n\n.ee-lg-control-label {\n  font-size: 12px;\n  font-weight: 600;\n  opacity: 0.72;\n  min-width: 54px;\n}\n\n.ee-lg-seg {\n  display: inline-flex;\n  padding: 3px;\n  border-radius: 999px;\n  background: rgba(22, 26, 30, 0.07);\n  gap: 2px;\n}\n\nhtml.dark .ee-lg-seg {\n  background: rgba(255, 255, 255, 0.09);\n}\n\n.ee-lg-seg__btn {\n  min-height: 32px;\n  padding: 0 12px;\n  border: 0;\n  border-radius: 999px;\n  background: transparent;\n  color: inherit;\n  font-size: 12px;\n  font-weight: 500;\n  cursor: pointer;\n  transition: background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;\n}\n\n.ee-lg-seg__btn[aria-pressed="true"] {\n  background: rgba(255, 255, 255, 0.94);\n  color: #12161A;\n  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);\n}\n\n.ee-lg-slider-wrap {\n  display: flex;\n  align-items: center;\n  gap: 10px;\n  flex: 1 1 240px;\n  min-height: 36px;\n  padding: 0 12px;\n  border-radius: 999px;\n  background: rgba(22, 26, 30, 0.07);\n}\n\nhtml.dark .ee-lg-slider-wrap {\n  background: rgba(255, 255, 255, 0.09);\n}\n\n.ee-lg-slider-hint {\n  font-size: 11.5px;\n  opacity: 0.68;\n  white-space: nowrap;\n}\n\n.ee-lg-slider {\n  flex: 1 1 auto;\n  height: 4px;\n  accent-color: var(--color-focus, #557B79);\n  cursor: pointer;\n}\n\n.ee-lg-slider-value {\n  min-width: 38px;\n  text-align: right;\n  font-size: 12px;\n  font-weight: 600;\n  font-variant-numeric: tabular-nums;\n}\n\n.ee-lg-bg-status {\n  font-size: 12px;\n  opacity: 0.72;\n  margin-right: 6px;\n}\n\n/* ==========================================================================\n * Custom Background Import Window ("\u5BFC\u5165\u80CC\u666F\u56FE\u7247")\n * ========================================================================== */\n\n.ee-lg-bg-dialog {\n  display: flex;\n  flex-direction: column;\n  gap: 14px;\n  color: var(--color-ink, #161A1E);\n  font-family: var(--ee-lg-font-sans);\n}\n\n.ee-lg-dropzone {\n  position: relative;\n  min-height: 176px;\n  border-radius: 20px;\n  border: 1.5px dashed rgba(22, 26, 30, 0.24);\n  background: rgba(22, 26, 30, 0.04);\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: 20px;\n  text-align: center;\n  cursor: pointer;\n  overflow: hidden;\n  transition: border-color 160ms ease, background-color 160ms ease;\n}\n\nhtml.dark .ee-lg-dropzone {\n  border-color: rgba(255, 255, 255, 0.24);\n  background: rgba(255, 255, 255, 0.05);\n}\n\n.ee-lg-dropzone:hover,\n.ee-lg-dropzone.is-dragover {\n  border-color: var(--color-focus, #557B79);\n  background: rgba(85, 123, 121, 0.09);\n}\n\n.ee-lg-file-input {\n  position: absolute;\n  width: 1px;\n  height: 1px;\n  opacity: 0;\n  pointer-events: none;\n}\n\n.ee-lg-dropzone__preview {\n  position: absolute;\n  inset: 0;\n  opacity: 0;\n  transition: opacity 200ms ease;\n  pointer-events: none;\n}\n\n.ee-lg-dropzone__img {\n  width: 100%;\n  height: 100%;\n  display: block;\n  object-fit: cover;\n}\n\n.ee-lg-dropzone__preview.is-visible {\n  opacity: 0.42;\n}\n\n.ee-lg-dropzone__prompt {\n  position: relative;\n  z-index: 1;\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  padding: 10px 16px;\n  border-radius: 14px;\n  background: rgba(255, 255, 255, 0.78);\n  backdrop-filter: blur(8px);\n}\n\nhtml.dark .ee-lg-dropzone__prompt {\n  background: rgba(18, 22, 27, 0.78);\n}\n\n.ee-lg-dropzone__title {\n  font-size: 13.5px;\n  font-weight: 600;\n}\n\n.ee-lg-dropzone__hint {\n  font-size: 12px;\n  opacity: 0.72;\n}\n\n.ee-lg-url-form {\n  display: flex;\n  gap: 8px;\n}\n\n.ee-lg-url-input {\n  flex: 1 1 auto;\n  min-height: 40px;\n  padding: 0 14px;\n  border-radius: 999px;\n  border: 1px solid rgba(22, 26, 30, 0.16);\n  background: rgba(255, 255, 255, 0.78);\n  color: inherit;\n  font-size: 13px;\n}\n\nhtml.dark .ee-lg-url-input {\n  border-color: rgba(255, 255, 255, 0.18);\n  background: rgba(255, 255, 255, 0.08);\n}\n\n.ee-lg-btn-solid {\n  min-height: 36px;\n  padding: 0 16px;\n  border: 0;\n  border-radius: 999px;\n  background: #1B2026;\n  color: #FFFFFF;\n  font-size: 12.5px;\n  font-weight: 600;\n  cursor: pointer;\n}\n\nhtml.dark .ee-lg-btn-solid {\n  background: #EDF1F5;\n  color: #12161A;\n}\n\n.ee-lg-btn-ghost {\n  min-height: 34px;\n  padding: 0 14px;\n  border-radius: 999px;\n  border: 1px solid rgba(22, 26, 30, 0.18);\n  background: transparent;\n  color: inherit;\n  font-size: 12.5px;\n  font-weight: 500;\n  cursor: pointer;\n}\n\nhtml.dark .ee-lg-btn-ghost {\n  border-color: rgba(255, 255, 255, 0.20);\n}\n\n.ee-lg-btn-ghost:disabled {\n  opacity: 0.42;\n  cursor: not-allowed;\n}\n\n.ee-lg-bg-error {\n  margin: 0;\n  font-size: 12.5px;\n  color: #C93545;\n}\n\nhtml.dark .ee-lg-bg-error {\n  color: #FF8A96;\n}\n\n.ee-lg-stage {\n  position: relative;\n  min-height: 268px;\n  border-radius: 22px;\n  overflow: hidden;\n  padding: 20px;\n  display: flex;\n  flex-direction: column;\n  justify-content: space-between;\n  gap: 16px;\n  border: 1px solid rgba(255, 255, 255, 0.34);\n}\n\n.ee-lg-stage__backdrop {\n  position: absolute;\n  inset: 0;\n  pointer-events: none;\n}\n\n/* Monochrome architectural optical grid to prove pure geometric glass refraction */\n.ee-lg-stage[data-scene="dark"] {\n  background: linear-gradient(180deg, #12171C 0%, #1F262E 52%, #0E1216 100%);\n  color: #FFFFFF;\n}\n\n.ee-lg-stage[data-scene="dark"] .ee-lg-stage__backdrop {\n  background-image:\n    radial-gradient(circle at 26% 32%, rgba(255, 255, 255, 0.22), transparent 36%),\n    radial-gradient(circle at 74% 64%, rgba(235, 230, 218, 0.16), transparent 40%),\n    linear-gradient(to right, rgba(255, 255, 255, 0.22) 1px, transparent 1px),\n    linear-gradient(to bottom, rgba(255, 255, 255, 0.22) 1px, transparent 1px);\n  background-size: auto, auto, 22px 22px, 22px 22px;\n}\n\n.ee-lg-stage[data-scene="light"] {\n  background: linear-gradient(180deg, #CBD3DA 0%, #E1E6EA 52%, #B8C2CA 100%);\n  color: #161A1E;\n}\n\n.ee-lg-stage[data-scene="light"] .ee-lg-stage__backdrop {\n  background-image:\n    radial-gradient(circle at 24% 28%, rgba(255, 255, 255, 0.56), transparent 42%),\n    linear-gradient(to right, rgba(22, 28, 34, 0.20) 1px, transparent 1px),\n    linear-gradient(to bottom, rgba(22, 28, 34, 0.20) 1px, transparent 1px);\n  background-size: auto, 22px 22px, 22px 22px;\n}\n\n.ee-lg-stage__top,\n.ee-lg-stage__dock {\n  position: relative;\n  z-index: 1;\n}\n\n.ee-lg-stage__top {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n}\n\n.ee-lg-demo-search {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  flex: 1 1 220px;\n  max-width: 340px;\n  min-height: 44px;\n  padding: 0 14px;\n  border-radius: 999px;\n}\n\n.ee-lg-demo-search__input {\n  width: 100%;\n  border: 0;\n  outline: none;\n  background: transparent;\n  color: #161A1E;\n  font-size: 13.5px;\n}\n\n.ee-lg-demo-btn {\n  min-height: 44px;\n  padding: 0 18px;\n  font-size: 13.5px;\n  font-weight: 500;\n  cursor: pointer;\n}\n\n.ee-lg-stage[data-scene="dark"] .ee-lg-demo-btn,\n.ee-lg-stage[data-scene="dark"] .ee-lg-demo-bar {\n  background-color: rgba(255, 255, 255, 0.11);\n  color: #FFFFFF;\n}\n\n.ee-lg-stage[data-scene="light"] .ee-lg-demo-btn,\n.ee-lg-stage[data-scene="light"] .ee-lg-demo-bar {\n  background-color: rgba(255, 255, 255, 0.36);\n  color: #161A1E;\n}\n\n.ee-lg-stage__dock {\n  display: flex;\n  justify-content: center;\n}\n\n.ee-lg-demo-bar {\n  position: relative;\n  display: grid;\n  grid-template-columns: repeat(4, minmax(68px, 1fr));\n  align-items: center;\n  height: 58px;\n  padding: 4px;\n  border-radius: 999px;\n  user-select: none;\n  touch-action: pan-y;\n}\n\n.ee-lg-demo-bar__thumb {\n  position: absolute;\n  top: 4px;\n  bottom: 4px;\n  border-radius: 999px;\n  background: rgba(255, 255, 255, 0.24);\n  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78);\n  pointer-events: none;\n  transition: left 420ms var(--ee-lg-spring-ease), transform 420ms var(--ee-lg-spring-ease);\n}\n\n.ee-lg-stage[data-scene="light"] .ee-lg-demo-bar__thumb {\n  background: rgba(255, 255, 255, 0.64);\n}\n\n.ee-lg-demo-bar__tab {\n  position: relative;\n  z-index: 1;\n  min-height: 44px;\n  border: 0;\n  border-radius: 999px;\n  background: transparent;\n  color: inherit;\n  font-size: 14px;\n  font-weight: 500;\n  cursor: pointer;\n}\n' : "";
+  const css = true ? '/* ==========================================================================\n * EdgeEver Liquid Glass v3.0 \u2014 Pure Colorless Optical Glass & Real Rain Window\n * Strictly achromatic, authentic transparent glass material (zero rainbow / zero neon).\n * ========================================================================== */\n\nhtml[data-ee-lg-active="true"] {\n  /* StyleKit Neutral Glass Anchors */\n  --color-paper: #ECEFF2;\n  --color-ink: #161A1E;\n  --color-glass-scene: #25414A;\n  --color-glass-mist: #E6EAEE;\n  --color-glass-glint: #FFFFFF;\n  --color-focus: #557B79;\n\n  --ee-lg-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", ui-sans-serif, system-ui, sans-serif;\n  --ee-lg-radius-pill: 999px;\n  --ee-lg-radius-pane: 24px;\n  --ee-lg-radius-card: 18px;\n  --ee-lg-radius-menu: 24px;\n\n  /* True Clear Glass Panels (Light: crisp transparent glass, lower opacity & lighter blur) */\n  --ee-lg-pane-sidebar-bg: rgba(255, 255, 255, 0.19);\n  --ee-lg-pane-list-bg: rgba(255, 255, 255, 0.24);\n  --ee-lg-pane-editor-bg: rgba(252, 253, 254, 0.50);\n  --ee-lg-pane-blur: 7px;\n  --ee-lg-pane-sat: 1.06;\n\n  --surface-clear-glass: rgba(255, 255, 255, 0.20);\n  --surface-clear-glass-on-light: rgba(255, 255, 255, 0.32);\n  --surface-tinted-glass: rgba(248, 250, 252, 0.78);\n  --surface-solid-content: rgba(250, 251, 252, 0.94);\n\n  /* Crisp Optical Glass Cut-Edge Specular Highlights (pure white / neutral shadow only) */\n  --ee-lg-pane-border: rgba(255, 255, 255, 0.62);\n  --ee-lg-pane-shadow:\n    0 18px 42px rgba(12, 18, 24, 0.14),\n    0 2px 6px rgba(12, 18, 24, 0.06),\n    inset 0 1px 0 rgba(255, 255, 255, 0.92),\n    inset 1px 0 0 rgba(255, 255, 255, 0.48),\n    inset 0 -1px 0 rgba(22, 28, 34, 0.08);\n\n  --ee-lg-shadow-floating:\n    0 10px 26px rgba(12, 18, 24, 0.14),\n    inset 0 1px 0 rgba(255, 255, 255, 0.92),\n    inset 0 0 0 1px rgba(255, 255, 255, 0.42),\n    inset 0 -1px 0 rgba(20, 26, 32, 0.10);\n\n  --ee-lg-shadow-transient:\n    0 22px 52px rgba(10, 14, 18, 0.22),\n    inset 0 1px 0 rgba(255, 255, 255, 0.90),\n    inset 0 0 0 1px rgba(255, 255, 255, 0.36);\n\n  --ee-lg-shadow-card-active:\n    0 8px 20px rgba(12, 18, 24, 0.10),\n    inset 0 1px 0 rgba(255, 255, 255, 0.94),\n    inset 0 0 0 1px rgba(22, 28, 34, 0.10);\n\n  /* StyleKit Tactile Spring Curves */\n  --ee-lg-press-duration: 110ms;\n  --ee-lg-spring-duration: 420ms;\n  --ee-lg-spring-ease: cubic-bezier(0.22, 1.32, 0.36, 1);\n\n  /* EdgeEver Host Workspace Variables (Strictly Achromatic Light Glass) */\n  --workspace-canvas: transparent;\n  --workspace-sidebar: var(--ee-lg-pane-sidebar-bg);\n  --workspace-memo-list: var(--ee-lg-pane-list-bg);\n  --workspace-editor: var(--ee-lg-pane-editor-bg);\n  --workspace-divider: rgba(255, 255, 255, 0.44);\n  --workspace-memo-divider: rgba(20, 26, 32, 0.08);\n  --workspace-selection: rgba(255, 255, 255, 0.62);\n  --workspace-sidebar-selection: rgba(255, 255, 255, 0.54);\n  --workspace-hover: rgba(255, 255, 255, 0.38);\n\n  --foreground: 210 14% 11%;\n  --card: 210 20% 98%;\n  --card-foreground: 210 14% 11%;\n  --popover: 210 20% 97%;\n  --popover-foreground: 210 14% 11%;\n  --ring: 177 18% 41%;\n\n  /* Neutral Graphite Accent (no flashy rainbow or neon buttons) */\n  --brand-green: #2B333A;\n  --brand-green-hover: #181E24;\n  --brand-green-muted: rgba(32, 40, 48, 0.10);\n  --brand-green-soft: rgba(255, 255, 255, 0.45);\n  --brand-green-border: rgba(32, 40, 48, 0.20);\n  --brand-green-text: #1F262C;\n  --brand-green-rgb: 43 51 58;\n  --brand-green-hover-rgb: 24 30 36;\n\n  --edgeever-theme-create-memo-button-start: #2A3138;\n  --edgeever-theme-create-memo-button-end: #171C21;\n  --edgeever-theme-create-memo-button-foreground: #FFFFFF;\n\n  --tooltip-bg: rgba(248, 250, 252, 0.90);\n  --tooltip-fg: #161A1E;\n  --tooltip-border: rgba(255, 255, 255, 0.72);\n  --tooltip-shadow: var(--ee-lg-shadow-floating);\n\n  font-family: var(--ee-lg-font-sans);\n}\n\n/* Clarity Presets (Light) */\nhtml[data-ee-lg-active="true"][data-ee-lg-clarity="ultra-clear"] {\n  --ee-lg-pane-sidebar-bg: rgba(255, 255, 255, 0.11);\n  --ee-lg-pane-list-bg: rgba(255, 255, 255, 0.15);\n  --ee-lg-pane-editor-bg: rgba(255, 255, 255, 0.36);\n  --ee-lg-pane-blur: 3.5px;\n  --ee-lg-pane-sat: 1.03;\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-clarity="balanced"] {\n  --ee-lg-pane-sidebar-bg: rgba(255, 255, 255, 0.36);\n  --ee-lg-pane-list-bg: rgba(255, 255, 255, 0.44);\n  --ee-lg-pane-editor-bg: rgba(252, 253, 254, 0.72);\n  --ee-lg-pane-blur: 14px;\n  --ee-lg-pane-sat: 1.08;\n}\n\n/* Dark Mode: Smoked Obsidian Rain Window (purely neutral charcoal & crisp silver speculars) */\nhtml.dark[data-ee-lg-active="true"] {\n  --color-paper: #0D1115;\n  --color-ink: #F4F7FA;\n  --color-glass-scene: #182026;\n  --color-glass-mist: #1C2228;\n  --color-focus: #AEBEC4;\n\n  --ee-lg-pane-sidebar-bg: rgba(12, 16, 20, 0.26);\n  --ee-lg-pane-list-bg: rgba(14, 18, 22, 0.30);\n  --ee-lg-pane-editor-bg: rgba(12, 16, 20, 0.46);\n  --ee-lg-pane-blur: 7px;\n  --ee-lg-pane-sat: 1.05;\n\n  --surface-clear-glass: rgba(255, 255, 255, 0.09);\n  --surface-clear-glass-on-light: rgba(22, 27, 32, 0.42);\n  --surface-tinted-glass: rgba(18, 22, 27, 0.78);\n  --surface-solid-content: rgba(18, 22, 27, 0.94);\n\n  --ee-lg-pane-border: rgba(255, 255, 255, 0.16);\n  --ee-lg-pane-shadow:\n    0 24px 56px rgba(0, 0, 0, 0.58),\n    inset 0 1px 0 rgba(255, 255, 255, 0.28),\n    inset 1px 0 0 rgba(255, 255, 255, 0.12),\n    inset 0 -1px 0 rgba(0, 0, 0, 0.36);\n\n  --ee-lg-shadow-floating:\n    0 12px 32px rgba(0, 0, 0, 0.50),\n    inset 0 1px 0 rgba(255, 255, 255, 0.36),\n    inset 0 0 0 1px rgba(255, 255, 255, 0.14),\n    inset 0 -1px 0 rgba(0, 0, 0, 0.32);\n\n  --ee-lg-shadow-transient:\n    0 26px 60px rgba(0, 0, 0, 0.66),\n    inset 0 1px 0 rgba(255, 255, 255, 0.32),\n    inset 0 0 0 1px rgba(255, 255, 255, 0.14);\n\n  --ee-lg-shadow-card-active:\n    0 10px 26px rgba(0, 0, 0, 0.42),\n    inset 0 1px 0 rgba(255, 255, 255, 0.28),\n    inset 0 0 0 1px rgba(255, 255, 255, 0.18);\n\n  --workspace-canvas: transparent;\n  --workspace-sidebar: var(--ee-lg-pane-sidebar-bg);\n  --workspace-memo-list: var(--ee-lg-pane-list-bg);\n  --workspace-editor: var(--ee-lg-pane-editor-bg);\n  --workspace-divider: rgba(255, 255, 255, 0.11);\n  --workspace-memo-divider: rgba(255, 255, 255, 0.07);\n  --workspace-selection: rgba(255, 255, 255, 0.13);\n  --workspace-sidebar-selection: rgba(255, 255, 255, 0.14);\n  --workspace-hover: rgba(255, 255, 255, 0.08);\n\n  --foreground: 210 20% 95%;\n  --card: 212 16% 11%;\n  --card-foreground: 210 20% 95%;\n  --popover: 212 16% 12%;\n  --popover-foreground: 210 20% 95%;\n  --ring: 205 16% 74%;\n\n  --brand-green: #DCE3E8;\n  --brand-green-hover: #FFFFFF;\n  --brand-green-muted: rgba(255, 255, 255, 0.12);\n  --brand-green-soft: rgba(255, 255, 255, 0.08);\n  --brand-green-border: rgba(255, 255, 255, 0.22);\n  --brand-green-text: #EDF1F4;\n  --brand-green-rgb: 220 227 232;\n  --brand-green-hover-rgb: 255 255 255;\n\n  --edgeever-theme-create-memo-button-start: #F2F5F8;\n  --edgeever-theme-create-memo-button-end: #CFD6DC;\n  --edgeever-theme-create-memo-button-foreground: #12161A;\n\n  --tooltip-bg: rgba(18, 22, 27, 0.90);\n  --tooltip-fg: #F2F5F8;\n  --tooltip-border: rgba(255, 255, 255, 0.18);\n}\n\nhtml.dark[data-ee-lg-active="true"][data-ee-lg-clarity="ultra-clear"] {\n  --ee-lg-pane-sidebar-bg: rgba(10, 14, 18, 0.15);\n  --ee-lg-pane-list-bg: rgba(12, 16, 20, 0.19);\n  --ee-lg-pane-editor-bg: rgba(10, 14, 18, 0.34);\n  --ee-lg-pane-blur: 3.5px;\n  --ee-lg-pane-sat: 1.03;\n}\n\nhtml.dark[data-ee-lg-active="true"][data-ee-lg-clarity="balanced"] {\n  --ee-lg-pane-sidebar-bg: rgba(12, 16, 20, 0.44);\n  --ee-lg-pane-list-bg: rgba(14, 18, 22, 0.50);\n  --ee-lg-pane-editor-bg: rgba(12, 16, 20, 0.68);\n  --ee-lg-pane-blur: 14px;\n  --ee-lg-pane-sat: 1.06;\n}\n\n/* ==========================================================================\n * Clean Neutral Base Canvas (No Fake Procedural Backdrop)\n * Reveals custom imported background image when present (z-index: 0)\n * ========================================================================== */\n\nhtml[data-ee-lg-active="true"],\nhtml[data-ee-lg-active="true"] body {\n  background: #F2F4F7;\n}\n\nhtml.dark[data-ee-lg-active="true"],\nhtml.dark[data-ee-lg-active="true"] body {\n  background: #121519;\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-has-bg="true"],\nhtml[data-ee-lg-active="true"][data-ee-lg-has-bg="true"] body,\nhtml.dark[data-ee-lg-active="true"][data-ee-lg-has-bg="true"],\nhtml.dark[data-ee-lg-active="true"][data-ee-lg-has-bg="true"] body,\nhtml[data-ee-lg-active="true"][data-edgeever-window-transparent="true"],\nhtml[data-ee-lg-active="true"][data-edgeever-window-transparent="true"] body,\nhtml.dark[data-ee-lg-active="true"][data-edgeever-window-transparent="true"],\nhtml.dark[data-ee-lg-active="true"][data-edgeever-window-transparent="true"] body {\n  background: transparent !important;\n  background-color: transparent !important;\n}\n\nhtml[data-ee-lg-active="true"] #root {\n  position: relative;\n  z-index: 1;\n  background: transparent !important;\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-shell {\n  background: transparent !important;\n  color: var(--color-ink);\n}\n\n/* Keep non-workspace routes (/plugins, /settings) transparent so opening Plugin Settings\n * never flashes back to an opaque white/slate backdrop covering the glass & weather layer. */\nhtml[data-ee-lg-active="true"] #root > div[class*="bg-"],\nhtml[data-ee-lg-active="true"] #root > div[class*="min-h-"],\nhtml[data-ee-lg-active="true"] #root > main,\nhtml[data-ee-lg-active="true"] #root > div > main[class*="bg-"] {\n  background-color: transparent !important;\n  background-image: none !important;\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [class*="bg-white"],\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [class*="bg-slate-50"],\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [class*="bg-slate-100"],\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [class*="bg-background"] {\n  background-color: transparent !important;\n}\n\n/* Keep interactive inputs, buttons, tooltips, and dialogs readable even at 0% panel opacity */\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [role="dialog"],\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [role="menu"],\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [role="tooltip"],\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root [role="listbox"] {\n  background-color: var(--surface-tinted-glass) !important;\n}\n\nhtml[data-ee-lg-active="true"]:not([data-ee-lg-opacity="0"]) #root main > div[class*="rounded"][class*="border"],\nhtml[data-ee-lg-active="true"]:not([data-ee-lg-opacity="0"]) #root > div > div[class*="max-w-"] > div[class*="rounded"][class*="border"] {\n  background-color: var(--ee-lg-pane-editor-bg) !important;\n  backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));\n  -webkit-backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));\n}\n\n/* ==========================================================================\n * Floating Three-Pane Pure Optical Glass Architecture\n * ========================================================================== */\n\n@media (min-width: 1024px) {\n  html[data-ee-lg-active="true"] .edgeever-workspace-grid--editor,\n  html[data-ee-lg-active="true"] .edgeever-workspace-grid--single-right,\n  html[data-ee-lg-active="true"] .edgeever-workspace-grid--memo-and-editor {\n    padding: 14px;\n    gap: 14px;\n    box-sizing: border-box;\n  }\n\n  html[data-ee-lg-active="true"] .edgeever-workspace-sidebar,\n  html[data-ee-lg-active="true"] .edgeever-workspace-memo-list,\n  html[data-ee-lg-active="true"] .edgeever-workspace-editor {\n    border-radius: var(--ee-lg-radius-pane);\n    border: 1px solid var(--ee-lg-pane-border) !important;\n    box-shadow: var(--ee-lg-pane-shadow);\n    overflow: hidden;\n  }\n}\n\n/* Subtle diagonal glass sheen reflection across panes (achromatic pure white only) */\nhtml[data-ee-lg-active="true"] .edgeever-workspace-sidebar {\n  background:\n    linear-gradient(155deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0) 42%),\n    var(--ee-lg-pane-sidebar-bg) !important;\n  backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));\n  -webkit-backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));\n}\n\nhtml.dark[data-ee-lg-active="true"] .edgeever-workspace-sidebar {\n  background:\n    linear-gradient(155deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 40%),\n    var(--ee-lg-pane-sidebar-bg) !important;\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-sidebar-footer {\n  background: transparent !important;\n  border-top: 1px solid var(--workspace-divider);\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list {\n  background:\n    linear-gradient(155deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 38%),\n    var(--ee-lg-pane-list-bg) !important;\n  backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));\n  -webkit-backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));\n}\n\nhtml.dark[data-ee-lg-active="true"] .edgeever-workspace-memo-list {\n  background:\n    linear-gradient(155deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0) 38%),\n    var(--ee-lg-pane-list-bg) !important;\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-editor {\n  background: var(--ee-lg-pane-editor-bg) !important;\n  backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));\n  -webkit-backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));\n}\n\n/* At 0% opacity, panels become strictly crystal-clear transparent glass with zero frosted haze */\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-sidebar,\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-memo-list,\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-editor {\n  background: transparent !important;\n  backdrop-filter: none !important;\n  -webkit-backdrop-filter: none !important;\n}\n\n/* Keep editor & mind-map canvas translucent so the real rain glass subtly shines through */\nhtml[data-ee-lg-active="true"] {\n  --edgeever-diagram-canvas: transparent;\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-editor > div,\nhtml[data-ee-lg-active="true"] .edgeever-workspace-editor .edgeever-diagram-scroller,\nhtml[data-ee-lg-active="true"] .edgeever-workspace-editor .edgeever-diagram-canvas,\nhtml[data-ee-lg-active="true"] .edgeever-workspace-editor .x6-graph-scroller-content,\nhtml[data-ee-lg-active="true"] .edgeever-workspace-editor .edgeever-editor {\n  background-color: transparent !important;\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-editor .ProseMirror {\n  color: var(--color-ink);\n}\n\n/* Deepened high-contrast typography tokens inside transparent sidebar, memo list & editor\n * so note titles, body text, excerpts, timestamps, and tags stay crisp and never wash out to gray. */\nhtml[data-ee-lg-active="true"] .edgeever-workspace-sidebar,\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list,\nhtml[data-ee-lg-active="true"] .edgeever-workspace-editor {\n  --slate-950-rgb: 10 14 18;\n  --slate-900-rgb: 14 19 24;\n  --slate-800-rgb: 22 28 34;\n  --slate-700-rgb: 30 37 44;\n  --slate-600-rgb: 40 48 56;\n  --slate-500-rgb: 52 61 70;\n  --slate-400-rgb: 72 82 92;\n  --muted-foreground: 208 16% 24%;\n}\n\nhtml.dark[data-ee-lg-active="true"] .edgeever-workspace-sidebar,\nhtml.dark[data-ee-lg-active="true"] .edgeever-workspace-memo-list,\nhtml.dark[data-ee-lg-active="true"] .edgeever-workspace-editor {\n  --slate-950-rgb: 252 254 255;\n  --slate-900-rgb: 246 249 252;\n  --slate-800-rgb: 236 241 246;\n  --slate-700-rgb: 224 231 238;\n  --slate-600-rgb: 210 219 228;\n  --slate-500-rgb: 194 205 216;\n  --slate-400-rgb: 176 188 200;\n  --muted-foreground: 210 18% 80%;\n}\n\n/* Subtle readability veil on text when panels are set to 0% full transparency */\nhtml[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-editor .ProseMirror {\n  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.72);\n}\n\nhtml.dark[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-editor .ProseMirror {\n  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);\n}\n\n/* Clean Transparent Glass Note Cards */\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list article {\n  border-radius: var(--ee-lg-radius-card);\n  margin: 4px 8px;\n  border: 1px solid transparent;\n  transition: background-color 180ms ease, box-shadow 200ms ease, border-color 180ms ease;\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list article h2,\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list article h3,\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list article [class*="font-semibold"],\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list article [class*="font-medium"] {\n  color: rgb(var(--slate-950-rgb));\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list article p {\n  color: rgb(var(--slate-700-rgb));\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list article:hover {\n  background: rgba(255, 255, 255, 0.24);\n  border-color: rgba(255, 255, 255, 0.48);\n}\n\nhtml.dark[data-ee-lg-active="true"] .edgeever-workspace-memo-list article:hover {\n  background: rgba(255, 255, 255, 0.06);\n  border-color: rgba(255, 255, 255, 0.14);\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list .edgeever-workspace-selection,\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list .edgeever-workspace-selection-desktop {\n  background: var(--ee-lg-card-active-bg, rgba(255, 255, 255, 0.42)) !important;\n  border-color: rgba(255, 255, 255, 0.78) !important;\n  box-shadow: var(--ee-lg-shadow-card-active);\n}\n\nhtml.dark[data-ee-lg-active="true"] .edgeever-workspace-memo-list .edgeever-workspace-selection,\nhtml.dark[data-ee-lg-active="true"] .edgeever-workspace-memo-list .edgeever-workspace-selection-desktop {\n  background: var(--ee-lg-card-active-bg, rgba(255, 255, 255, 0.10)) !important;\n  border-color: rgba(255, 255, 255, 0.24) !important;\n  box-shadow: var(--ee-lg-shadow-card-active);\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-workspace-sidebar .edgeever-workspace-selection {\n  border-radius: 12px;\n  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.68), 0 4px 12px rgba(10, 14, 18, 0.08);\n}\n\nhtml.dark[data-ee-lg-active="true"] .edgeever-workspace-sidebar .edgeever-workspace-selection {\n  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 12px rgba(0, 0, 0, 0.34);\n}\n\n/* ==========================================================================\n * Level 1: Clear Liquid Glass Controls (Real SVG Displacement + 1px Specular Edge)\n * ========================================================================== */\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-pos-rel="true"] {\n  position: relative;\n}\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="clear-bar"],\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="clear-button"] {\n  border-radius: var(--ee-lg-radius-pill) !important;\n  background-color: var(--surface-clear-glass-on-light);\n  border: 1px solid rgba(255, 255, 255, 0.56);\n  box-shadow: var(--ee-lg-shadow-floating);\n  backdrop-filter: var(--ee-lg-filter, blur(10px) saturate(1.12));\n  -webkit-backdrop-filter: blur(10px) saturate(1.12);\n  transition:\n    transform var(--ee-lg-spring-duration) var(--ee-lg-spring-ease),\n    box-shadow 220ms ease,\n    background-color 220ms ease,\n    border-color 220ms ease;\n}\n\n/* Pure white directional 1px glass bevel glint tracking pointer */\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="clear-bar"]::before,\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="clear-button"]::before {\n  content: "";\n  position: absolute;\n  inset: 0;\n  border-radius: inherit;\n  padding: 1px;\n  pointer-events: none;\n  background: linear-gradient(\n    var(--ee-lg-glint-angle, 155deg),\n    rgba(255, 255, 255, 0.92) 0%,\n    rgba(255, 255, 255, 0.22) 34%,\n    rgba(255, 255, 255, 0.03) 68%,\n    rgba(255, 255, 255, 0.42) 100%\n  );\n  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);\n  -webkit-mask-composite: xor;\n  mask-composite: exclude;\n  opacity: 0.94;\n}\n\nhtml.dark[data-ee-lg-active="true"] [data-ee-lg-role="clear-bar"],\nhtml.dark[data-ee-lg-active="true"] [data-ee-lg-role="clear-button"] {\n  background-color: var(--surface-clear-glass);\n  border-color: rgba(255, 255, 255, 0.22);\n  color: #FFFFFF;\n}\n\nhtml[data-ee-lg-active="true"] .edgeever-create-memo-split {\n  min-height: 44px;\n  padding-inline: 4px;\n}\n\nhtml[data-ee-lg-active="true"] #edgeever-notebook-sidebar nav[aria-label][data-ee-lg-role="clear-bar"] {\n  padding: 4px 6px;\n  margin-inline: 8px;\n  margin-top: 6px;\n}\n\nhtml[data-ee-lg-active="true"] #edgeever-notebook-sidebar nav[aria-label] > [data-ee-lg-role="clear-button"] {\n  background-color: transparent;\n  border-color: transparent;\n  box-shadow: none;\n  backdrop-filter: none;\n  -webkit-backdrop-filter: none;\n  min-width: 34px;\n  min-height: 34px;\n}\n\nhtml[data-ee-lg-active="true"] #edgeever-notebook-sidebar nav[aria-label] > [data-ee-lg-role="clear-button"]::before {\n  display: none;\n}\n\nhtml[data-ee-lg-active="true"] #edgeever-notebook-sidebar nav[aria-label] > [data-ee-lg-role="clear-button"]:hover {\n  background-color: rgba(255, 255, 255, 0.56);\n  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88);\n}\n\nhtml.dark[data-ee-lg-active="true"] #edgeever-notebook-sidebar nav[aria-label] > [data-ee-lg-role="clear-button"]:hover {\n  background-color: rgba(255, 255, 255, 0.14);\n}\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-tactile="true"][data-ee-lg-pressed="true"] {\n  transition-duration: var(--ee-lg-press-duration);\n  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);\n  transform: translate3d(var(--ee-lg-drag-tx, 0px), 0, 0)\n    scaleX(var(--ee-lg-drag-sx, 0.96))\n    scaleY(var(--ee-lg-drag-sy, 0.96));\n}\n\n/* ==========================================================================\n * Level 2: Neutral Tinted Glass (Search Capsule, Transient Menus & Dialogs)\n * ========================================================================== */\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="search"] {\n  min-height: 44px;\n  border-radius: var(--ee-lg-radius-pill) !important;\n  background-color: rgba(255, 255, 255, 0.50) !important;\n  border: 1px solid rgba(255, 255, 255, 0.70);\n  box-shadow:\n    0 6px 18px rgba(12, 18, 24, 0.08),\n    inset 0 1px 0 rgba(255, 255, 255, 0.92);\n  backdrop-filter: var(--ee-lg-filter, blur(12px) saturate(1.10));\n  -webkit-backdrop-filter: blur(12px) saturate(1.10);\n  padding-inline: 14px;\n  transition: box-shadow 180ms ease, border-color 180ms ease, background-color 180ms ease;\n}\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="search"] input {\n  color: var(--color-ink);\n  background: transparent !important;\n}\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="search"] input::placeholder {\n  color: rgba(22, 26, 30, 0.54);\n}\n\nhtml.dark[data-ee-lg-active="true"] [data-ee-lg-role="search"] {\n  background-color: rgba(255, 255, 255, 0.07) !important;\n  border-color: rgba(255, 255, 255, 0.18);\n  box-shadow:\n    0 8px 22px rgba(0, 0, 0, 0.36),\n    inset 0 1px 0 rgba(255, 255, 255, 0.24);\n}\n\nhtml.dark[data-ee-lg-active="true"] [data-ee-lg-role="search"] input::placeholder {\n  color: rgba(242, 245, 248, 0.56);\n}\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="search"]:focus-within {\n  outline: 2px solid var(--color-focus);\n  outline-offset: 2px;\n  border-color: var(--color-focus);\n}\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="tinted-menu"] {\n  border-radius: 22px !important;\n  background-color: var(--surface-tinted-glass) !important;\n  border: 1px solid rgba(255, 255, 255, 0.68) !important;\n  box-shadow: var(--ee-lg-shadow-transient) !important;\n  backdrop-filter: var(--ee-lg-filter, blur(18px) saturate(1.12));\n  -webkit-backdrop-filter: blur(18px) saturate(1.12);\n  color: var(--color-ink);\n  padding: 6px;\n}\n\nhtml.dark[data-ee-lg-active="true"] [data-ee-lg-role="tinted-menu"] {\n  border-color: rgba(255, 255, 255, 0.18) !important;\n  color: #F2F5F8;\n}\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="tinted-menu"] [role="menuitem"],\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="tinted-menu"] [role="option"] {\n  min-height: 36px;\n  border-radius: 12px;\n  padding-inline: 10px;\n}\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="tinted-dialog"] {\n  border-radius: var(--ee-lg-radius-menu) !important;\n  background-color: rgba(248, 250, 252, 0.84) !important;\n  border: 1px solid rgba(255, 255, 255, 0.74) !important;\n  box-shadow: var(--ee-lg-shadow-transient) !important;\n  backdrop-filter: var(--ee-lg-filter, blur(20px) saturate(1.10));\n  -webkit-backdrop-filter: blur(20px) saturate(1.10);\n}\n\nhtml.dark[data-ee-lg-active="true"] [data-ee-lg-role="tinted-dialog"] {\n  background-color: rgba(16, 20, 25, 0.84) !important;\n  border-color: rgba(255, 255, 255, 0.18) !important;\n}\n\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="clear-bar"]:focus-visible,\nhtml[data-ee-lg-active="true"] [data-ee-lg-role="clear-button"]:focus-visible,\nhtml[data-ee-lg-active="true"] .ee-lg-inspector button:focus-visible,\nhtml[data-ee-lg-active="true"] .ee-lg-inspector input:focus-visible {\n  outline: 2px solid var(--color-focus) !important;\n  outline-offset: 2px !important;\n}\n\n/* ==========================================================================\n * Explicit Frosted Mode & Accessibility Fallbacks\n * ========================================================================== */\n\nhtml[data-ee-lg-active="true"][data-ee-lg-engine="frost"] [data-ee-lg-role="clear-bar"],\nhtml[data-ee-lg-active="true"][data-ee-lg-engine="frost"] [data-ee-lg-role="clear-button"],\nhtml[data-ee-lg-active="true"] [data-ee-lg-override-mode="frosted"] {\n  backdrop-filter: blur(18px) saturate(1.06) !important;\n  -webkit-backdrop-filter: blur(18px) saturate(1.06) !important;\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] [data-ee-lg-role],\nhtml[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] .edgeever-workspace-sidebar,\nhtml[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] .edgeever-workspace-memo-list,\nhtml[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] .edgeever-workspace-editor {\n  backdrop-filter: none !important;\n  -webkit-backdrop-filter: none !important;\n  background: var(--surface-solid-content) !important;\n  border-color: rgba(22, 26, 30, 0.2) !important;\n}\n\n@media (prefers-reduced-transparency: reduce) {\n  html[data-ee-lg-active="true"] [data-ee-lg-role],\n  html[data-ee-lg-active="true"] .edgeever-workspace-sidebar,\n  html[data-ee-lg-active="true"] .edgeever-workspace-memo-list,\n  html[data-ee-lg-active="true"] .edgeever-workspace-editor {\n    backdrop-filter: none !important;\n    -webkit-backdrop-filter: none !important;\n    background: var(--surface-solid-content) !important;\n    border-color: rgba(22, 26, 30, 0.2) !important;\n  }\n}\n\n@media (prefers-reduced-motion: reduce) {\n  html[data-ee-lg-active="true"] [data-ee-lg-role],\n  html[data-ee-lg-active="true"] [data-ee-lg-tactile="true"],\n  html[data-ee-lg-active="true"] .ee-lg-demo-bar__thumb {\n    transition: none !important;\n    transform: none !important;\n  }\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-reduced-motion="true"] [data-ee-lg-tactile="true"] {\n  transition: none !important;\n  transform: none !important;\n}\n\n@media (forced-colors: active) {\n  html[data-ee-lg-active="true"] [data-ee-lg-role],\n  html[data-ee-lg-active="true"] .edgeever-workspace-sidebar,\n  html[data-ee-lg-active="true"] .edgeever-workspace-memo-list,\n  html[data-ee-lg-active="true"] .edgeever-workspace-editor {\n    backdrop-filter: none !important;\n    background: Canvas !important;\n    color: CanvasText !important;\n    border: 1px solid ButtonText !important;\n    box-shadow: none !important;\n  }\n}\n\n/* ==========================================================================\n * Pure Glass & Rain Window Optical Inspector\n * ========================================================================== */\n\n.ee-lg-inspector {\n  display: flex;\n  flex-direction: column;\n  gap: 14px;\n  color: var(--color-ink, #161A1E);\n  font-family: var(--ee-lg-font-sans);\n}\n\n.ee-lg-inspector__header {\n  display: flex;\n  flex-wrap: wrap;\n  justify-content: space-between;\n  align-items: flex-start;\n  gap: 10px;\n}\n\n.ee-lg-inspector__title {\n  margin: 0;\n  font-size: 18px;\n  font-weight: 600;\n  letter-spacing: -0.02em;\n}\n\n.ee-lg-inspector__subtitle {\n  margin: 4px 0 0;\n  font-size: 12.5px;\n  line-height: 1.5;\n  opacity: 0.76;\n}\n\n.ee-lg-inspector__badges {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 6px;\n}\n\n.ee-lg-badge {\n  display: inline-flex;\n  align-items: center;\n  padding: 4px 10px;\n  border-radius: 999px;\n  font-size: 11.5px;\n  font-weight: 500;\n  background: rgba(22, 26, 30, 0.08);\n  color: var(--color-ink, #161A1E);\n}\n\nhtml.dark .ee-lg-badge {\n  background: rgba(255, 255, 255, 0.12);\n  color: #F2F5F8;\n}\n\n.ee-lg-inspector__toolbar {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n}\n\n.ee-lg-control-row {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 8px;\n}\n\n.ee-lg-control-label {\n  font-size: 12px;\n  font-weight: 600;\n  opacity: 0.72;\n  min-width: 54px;\n}\n\n.ee-lg-seg {\n  display: inline-flex;\n  padding: 3px;\n  border-radius: 999px;\n  background: rgba(22, 26, 30, 0.07);\n  gap: 2px;\n}\n\nhtml.dark .ee-lg-seg {\n  background: rgba(255, 255, 255, 0.09);\n}\n\n.ee-lg-seg__btn {\n  min-height: 32px;\n  padding: 0 12px;\n  border: 0;\n  border-radius: 999px;\n  background: transparent;\n  color: inherit;\n  font-size: 12px;\n  font-weight: 500;\n  cursor: pointer;\n  transition: background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;\n}\n\n.ee-lg-seg__btn[aria-pressed="true"] {\n  background: rgba(255, 255, 255, 0.94);\n  color: #12161A;\n  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);\n}\n\n.ee-lg-seg__btn:disabled,\n.ee-lg-seg__btn[aria-disabled="true"] {\n  opacity: 0.42;\n  cursor: not-allowed;\n}\n\n.ee-lg-studio-tabs {\n  display: inline-flex;\n  gap: 4px;\n  padding: 3px;\n  border-radius: 999px;\n  background: rgba(15, 23, 32, 0.08);\n  margin-bottom: 10px;\n}\n\nhtml.dark .ee-lg-studio-tabs {\n  background: rgba(255, 255, 255, 0.10);\n}\n\n.ee-lg-studio-tab {\n  border: 0;\n  background: transparent;\n  color: inherit;\n  font-size: 12.5px;\n  font-weight: 600;\n  padding: 6px 14px;\n  border-radius: 999px;\n  cursor: pointer;\n}\n\n.ee-lg-studio-tab[aria-selected="true"] {\n  background: rgba(15, 23, 32, 0.88);\n  color: #ffffff;\n}\n\nhtml.dark .ee-lg-studio-tab[aria-selected="true"] {\n  background: rgba(255, 255, 255, 0.92);\n  color: #101418;\n}\n\n.ee-lg-advanced {\n  margin-top: 8px;\n  border-top: 1px dashed rgba(15, 23, 32, 0.14);\n  padding-top: 8px;\n}\n\nhtml.dark .ee-lg-advanced {\n  border-top-color: rgba(255, 255, 255, 0.16);\n}\n\n.ee-lg-advanced > summary {\n  cursor: pointer;\n  font-size: 12px;\n  font-weight: 600;\n  opacity: 0.72;\n  user-select: none;\n  margin-bottom: 8px;\n}\n\n.ee-lg-advanced > summary:hover {\n  opacity: 1;\n}\n\n.ee-lg-slider-wrap {\n  display: flex;\n  align-items: center;\n  gap: 10px;\n  flex: 1 1 240px;\n  min-height: 36px;\n  padding: 0 12px;\n  border-radius: 999px;\n  background: rgba(22, 26, 30, 0.07);\n}\n\nhtml.dark .ee-lg-slider-wrap {\n  background: rgba(255, 255, 255, 0.09);\n}\n\n.ee-lg-slider-hint {\n  font-size: 11.5px;\n  opacity: 0.68;\n  white-space: nowrap;\n}\n\n.ee-lg-slider {\n  flex: 1 1 auto;\n  height: 4px;\n  accent-color: var(--color-focus, #557B79);\n  cursor: pointer;\n}\n\n.ee-lg-slider-value {\n  min-width: 38px;\n  text-align: right;\n  font-size: 12px;\n  font-weight: 600;\n  font-variant-numeric: tabular-nums;\n}\n\n.ee-lg-bg-status {\n  font-size: 12px;\n  opacity: 0.72;\n  margin-right: 6px;\n}\n\n/* ==========================================================================\n * Custom Background Import Window ("\u5BFC\u5165\u80CC\u666F\u56FE\u7247")\n * ========================================================================== */\n\n.ee-lg-bg-dialog {\n  display: flex;\n  flex-direction: column;\n  gap: 14px;\n  color: var(--color-ink, #161A1E);\n  font-family: var(--ee-lg-font-sans);\n}\n\n.ee-lg-dropzone {\n  position: relative;\n  min-height: 176px;\n  border-radius: 20px;\n  border: 1.5px dashed rgba(22, 26, 30, 0.24);\n  background: rgba(22, 26, 30, 0.04);\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: 20px;\n  text-align: center;\n  cursor: pointer;\n  overflow: hidden;\n  transition: border-color 160ms ease, background-color 160ms ease;\n}\n\nhtml.dark .ee-lg-dropzone {\n  border-color: rgba(255, 255, 255, 0.24);\n  background: rgba(255, 255, 255, 0.05);\n}\n\n.ee-lg-dropzone:hover,\n.ee-lg-dropzone.is-dragover {\n  border-color: var(--color-focus, #557B79);\n  background: rgba(85, 123, 121, 0.09);\n}\n\n.ee-lg-file-input {\n  position: absolute;\n  width: 1px;\n  height: 1px;\n  opacity: 0;\n  pointer-events: none;\n}\n\n.ee-lg-dropzone__preview {\n  position: absolute;\n  inset: 0;\n  opacity: 0;\n  transition: opacity 200ms ease;\n  pointer-events: none;\n}\n\n.ee-lg-dropzone__img {\n  width: 100%;\n  height: 100%;\n  display: block;\n  object-fit: cover;\n}\n\n.ee-lg-dropzone__preview.is-visible {\n  opacity: 0.42;\n}\n\n.ee-lg-dropzone__prompt {\n  position: relative;\n  z-index: 1;\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  padding: 10px 16px;\n  border-radius: 14px;\n  background: rgba(255, 255, 255, 0.78);\n  backdrop-filter: blur(8px);\n}\n\nhtml.dark .ee-lg-dropzone__prompt {\n  background: rgba(18, 22, 27, 0.78);\n}\n\n.ee-lg-dropzone__title {\n  font-size: 13.5px;\n  font-weight: 600;\n}\n\n.ee-lg-dropzone__hint {\n  font-size: 12px;\n  opacity: 0.72;\n}\n\n.ee-lg-url-form {\n  display: flex;\n  gap: 8px;\n}\n\n.ee-lg-url-input {\n  flex: 1 1 auto;\n  min-height: 40px;\n  padding: 0 14px;\n  border-radius: 999px;\n  border: 1px solid rgba(22, 26, 30, 0.16);\n  background: rgba(255, 255, 255, 0.78);\n  color: inherit;\n  font-size: 13px;\n}\n\nhtml.dark .ee-lg-url-input {\n  border-color: rgba(255, 255, 255, 0.18);\n  background: rgba(255, 255, 255, 0.08);\n}\n\n.ee-lg-btn-solid {\n  min-height: 36px;\n  padding: 0 16px;\n  border: 0;\n  border-radius: 999px;\n  background: #1B2026;\n  color: #FFFFFF;\n  font-size: 12.5px;\n  font-weight: 600;\n  cursor: pointer;\n}\n\nhtml.dark .ee-lg-btn-solid {\n  background: #EDF1F5;\n  color: #12161A;\n}\n\n.ee-lg-btn-ghost {\n  min-height: 34px;\n  padding: 0 14px;\n  border-radius: 999px;\n  border: 1px solid rgba(22, 26, 30, 0.18);\n  background: transparent;\n  color: inherit;\n  font-size: 12.5px;\n  font-weight: 500;\n  cursor: pointer;\n}\n\nhtml.dark .ee-lg-btn-ghost {\n  border-color: rgba(255, 255, 255, 0.20);\n}\n\n.ee-lg-btn-ghost:disabled {\n  opacity: 0.42;\n  cursor: not-allowed;\n}\n\n.ee-lg-bg-error {\n  margin: 0;\n  font-size: 12.5px;\n  color: #C93545;\n}\n\nhtml.dark .ee-lg-bg-error {\n  color: #FF8A96;\n}\n\n.ee-lg-stage {\n  position: relative;\n  min-height: 268px;\n  border-radius: 22px;\n  overflow: hidden;\n  padding: 20px;\n  display: flex;\n  flex-direction: column;\n  justify-content: space-between;\n  gap: 16px;\n  border: 1px solid rgba(255, 255, 255, 0.34);\n}\n\n.ee-lg-stage__backdrop {\n  position: absolute;\n  inset: 0;\n  pointer-events: none;\n}\n\n/* Monochrome architectural optical grid to prove pure geometric glass refraction */\n.ee-lg-stage[data-scene="dark"] {\n  background: linear-gradient(180deg, #12171C 0%, #1F262E 52%, #0E1216 100%);\n  color: #FFFFFF;\n}\n\n.ee-lg-stage[data-scene="dark"] .ee-lg-stage__backdrop {\n  background-image:\n    radial-gradient(circle at 26% 32%, rgba(255, 255, 255, 0.22), transparent 36%),\n    radial-gradient(circle at 74% 64%, rgba(235, 230, 218, 0.16), transparent 40%),\n    linear-gradient(to right, rgba(255, 255, 255, 0.22) 1px, transparent 1px),\n    linear-gradient(to bottom, rgba(255, 255, 255, 0.22) 1px, transparent 1px);\n  background-size: auto, auto, 22px 22px, 22px 22px;\n}\n\n.ee-lg-stage[data-scene="light"] {\n  background: linear-gradient(180deg, #CBD3DA 0%, #E1E6EA 52%, #B8C2CA 100%);\n  color: #161A1E;\n}\n\n.ee-lg-stage[data-scene="light"] .ee-lg-stage__backdrop {\n  background-image:\n    radial-gradient(circle at 24% 28%, rgba(255, 255, 255, 0.56), transparent 42%),\n    linear-gradient(to right, rgba(22, 28, 34, 0.20) 1px, transparent 1px),\n    linear-gradient(to bottom, rgba(22, 28, 34, 0.20) 1px, transparent 1px);\n  background-size: auto, 22px 22px, 22px 22px;\n}\n\n.ee-lg-stage__top,\n.ee-lg-stage__dock {\n  position: relative;\n  z-index: 1;\n}\n\n.ee-lg-stage__top {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n}\n\n.ee-lg-demo-search {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  flex: 1 1 220px;\n  max-width: 340px;\n  min-height: 44px;\n  padding: 0 14px;\n  border-radius: 999px;\n}\n\n.ee-lg-demo-search__input {\n  width: 100%;\n  border: 0;\n  outline: none;\n  background: transparent;\n  color: #161A1E;\n  font-size: 13.5px;\n}\n\n.ee-lg-demo-btn {\n  min-height: 44px;\n  padding: 0 18px;\n  font-size: 13.5px;\n  font-weight: 500;\n  cursor: pointer;\n}\n\n.ee-lg-stage[data-scene="dark"] .ee-lg-demo-btn,\n.ee-lg-stage[data-scene="dark"] .ee-lg-demo-bar {\n  background-color: rgba(255, 255, 255, 0.11);\n  color: #FFFFFF;\n}\n\n.ee-lg-stage[data-scene="light"] .ee-lg-demo-btn,\n.ee-lg-stage[data-scene="light"] .ee-lg-demo-bar {\n  background-color: rgba(255, 255, 255, 0.36);\n  color: #161A1E;\n}\n\n.ee-lg-stage__dock {\n  display: flex;\n  justify-content: center;\n}\n\n.ee-lg-demo-bar {\n  position: relative;\n  display: grid;\n  grid-template-columns: repeat(4, minmax(68px, 1fr));\n  align-items: center;\n  height: 58px;\n  padding: 4px;\n  border-radius: 999px;\n  user-select: none;\n  touch-action: pan-y;\n}\n\n.ee-lg-demo-bar__thumb {\n  position: absolute;\n  top: 4px;\n  bottom: 4px;\n  border-radius: 999px;\n  background: rgba(255, 255, 255, 0.24);\n  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78);\n  pointer-events: none;\n  transition: left 420ms var(--ee-lg-spring-ease), transform 420ms var(--ee-lg-spring-ease);\n}\n\n.ee-lg-stage[data-scene="light"] .ee-lg-demo-bar__thumb {\n  background: rgba(255, 255, 255, 0.64);\n}\n\n.ee-lg-demo-bar__tab {\n  position: relative;\n  z-index: 1;\n  min-height: 44px;\n  border: 0;\n  border-radius: 999px;\n  background: transparent;\n  color: inherit;\n  font-size: 14px;\n  font-weight: 500;\n  cursor: pointer;\n}\n\n/* =========================================================================\n * bilalgursen/liquid-glass Inspired Architectural Materials & Reading Polish\n * ========================================================================= */\n\n/* 1. Architectural Material Palettes (restrained, zero neon/rainbow gradients) */\nhtml[data-ee-lg-active="true"][data-ee-lg-palette="champagne"] {\n  --ee-lg-edge-hairline: rgba(120, 96, 62, 0.16);\n  --ee-lg-edge-shine: rgba(255, 246, 224, 0.85);\n}\n\nhtml.dark[data-ee-lg-active="true"][data-ee-lg-palette="champagne"],\nhtml[data-ee-lg-active="true"][data-ee-lg-appearance="dark"][data-ee-lg-palette="champagne"] {\n  --ee-lg-edge-hairline: rgba(226, 198, 146, 0.24);\n  --ee-lg-edge-shine: rgba(255, 236, 198, 0.42);\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-palette="slate"] {\n  --ee-lg-edge-hairline: rgba(58, 72, 88, 0.18);\n  --ee-lg-edge-shine: rgba(238, 244, 250, 0.84);\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-palette="marble"],\nhtml[data-ee-lg-active="true"]:not([data-ee-lg-palette]) {\n  --ee-lg-edge-hairline: rgba(15, 23, 32, 0.12);\n  --ee-lg-edge-shine: rgba(255, 255, 255, 0.90);\n}\n\n/* Three-layer architectural glass edge (hairline + top shine + subtle inner sheen) */\nhtml[data-ee-lg-active="true"] .edgeever-workspace-sidebar,\nhtml[data-ee-lg-active="true"] .edgeever-workspace-memo-list {\n  box-shadow:\n    inset -1px 0 0 var(--ee-lg-edge-hairline),\n    inset 0 1px 0 var(--ee-lg-edge-shine);\n}\n\n/* 2. OLED Pure Black Dark Mode */\nhtml[data-ee-lg-active="true"][data-ee-lg-oled="true"].dark,\nhtml[data-ee-lg-active="true"][data-ee-lg-oled="true"][data-ee-lg-appearance="dark"] {\n  background-color: #000000 !important;\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-oled="true"].dark .edgeever-workspace-shell,\nhtml[data-ee-lg-active="true"][data-ee-lg-oled="true"][data-ee-lg-appearance="dark"] .edgeever-workspace-shell {\n  background-color: #000000;\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-oled="true"].dark .edgeever-workspace-sidebar,\nhtml[data-ee-lg-active="true"][data-ee-lg-oled="true"].dark .edgeever-workspace-memo-list,\nhtml[data-ee-lg-active="true"][data-ee-lg-oled="true"][data-ee-lg-appearance="dark"] .edgeever-workspace-sidebar,\nhtml[data-ee-lg-active="true"][data-ee-lg-oled="true"][data-ee-lg-appearance="dark"] .edgeever-workspace-memo-list {\n  box-shadow:\n    inset -1px 0 0 rgba(255, 255, 255, 0.14),\n    inset 0 1px 0 rgba(255, 255, 255, 0.22);\n}\n\n/* 3. Reading Width Presets */\nhtml[data-ee-lg-active="true"][data-ee-lg-width="focus"] .edgeever-workspace-editor .ProseMirror {\n  max-width: 640px;\n  margin-inline: auto;\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-width="balanced"] .edgeever-workspace-editor .ProseMirror {\n  max-width: 780px;\n  margin-inline: auto;\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-width="wide"] .edgeever-workspace-editor .ProseMirror {\n  max-width: 920px;\n  margin-inline: auto;\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-width="full"] .edgeever-workspace-editor .ProseMirror {\n  max-width: none;\n}\n\n/* 4. Local Zero-CDN Typography Presets */\nhtml[data-ee-lg-active="true"][data-ee-lg-font="serif"] .edgeever-workspace-editor .ProseMirror {\n  font-family: Georgia, "Songti SC", "STSong", "Noto Serif SC", "SimSun", serif;\n  letter-spacing: 0.01em;\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-font="relaxed"] .edgeever-workspace-editor .ProseMirror {\n  line-height: 1.85;\n  letter-spacing: 0.02em;\n}\n\n/* 5. Auto-Hide Scrollbars */\nhtml[data-ee-lg-active="true"][data-ee-lg-hide-scrollbar="true"] *::-webkit-scrollbar {\n  width: 6px;\n  height: 6px;\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-hide-scrollbar="true"] *::-webkit-scrollbar-thumb {\n  background: transparent;\n  border-radius: 999px;\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-hide-scrollbar="true"] *:hover::-webkit-scrollbar-thumb {\n  background: rgba(120, 134, 148, 0.36);\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-hide-scrollbar="true"] * {\n  scrollbar-width: thin;\n  scrollbar-color: transparent transparent;\n}\n\nhtml[data-ee-lg-active="true"][data-ee-lg-hide-scrollbar="true"] *:hover {\n  scrollbar-color: rgba(120, 134, 148, 0.36) transparent;\n}\n\n/* 6. Minimal Hairline Note List Style */\nhtml[data-ee-lg-active="true"][data-ee-lg-list-style="lines"] .edgeever-workspace-memo-list article {\n  margin: 0 !important;\n  border-radius: 0 !important;\n  border: 0 !important;\n  border-bottom: 1px solid var(--workspace-divider, rgba(15, 23, 32, 0.08)) !important;\n  box-shadow: none !important;\n}\n\n/* 7. Floating Liquid Glass Outline */\n.ee-lg-outline {\n  position: fixed;\n  right: 12px;\n  top: 50%;\n  transform: translateY(-50%);\n  z-index: 32;\n  display: flex;\n  flex-direction: column;\n  align-items: flex-end;\n  pointer-events: auto;\n}\n\n.ee-lg-outline__ticks {\n  display: flex;\n  flex-direction: column;\n  gap: 7px;\n  padding: 8px 6px;\n  border-radius: 999px;\n  background: rgba(255, 255, 255, 0.24);\n  border: 1px solid rgba(255, 255, 255, 0.45);\n  backdrop-filter: blur(10px);\n  -webkit-backdrop-filter: blur(10px);\n}\n\nhtml.dark .ee-lg-outline__ticks {\n  background: rgba(14, 18, 22, 0.34);\n  border-color: rgba(255, 255, 255, 0.16);\n}\n\n.ee-lg-outline__tick {\n  display: block;\n  height: 2px;\n  width: 14px;\n  border-radius: 999px;\n  background: rgba(18, 24, 32, 0.36);\n  transition: width 160ms ease, background-color 160ms ease;\n}\n\n.ee-lg-outline__tick[data-level="2"] { width: 11px; }\n.ee-lg-outline__tick[data-level="3"] { width: 8px; }\n.ee-lg-outline__tick[data-level="4"] { width: 6px; }\n.ee-lg-outline__tick[data-active="true"] {\n  width: 18px;\n  background: rgba(15, 23, 32, 0.90);\n}\n\nhtml.dark .ee-lg-outline__tick {\n  background: rgba(255, 255, 255, 0.32);\n}\n\nhtml.dark .ee-lg-outline__tick[data-active="true"] {\n  background: rgba(255, 255, 255, 0.92);\n}\n\n.ee-lg-outline__menu {\n  position: absolute;\n  right: 0;\n  top: 50%;\n  transform: translateY(-50%) translateX(8px);\n  opacity: 0;\n  pointer-events: none;\n  min-width: 190px;\n  max-width: 260px;\n  max-height: 62vh;\n  overflow-y: auto;\n  padding: 8px;\n  border-radius: 16px;\n  background: rgba(255, 255, 255, 0.78);\n  border: 1px solid rgba(255, 255, 255, 0.68);\n  box-shadow: 0 12px 32px rgba(10, 16, 24, 0.16);\n  backdrop-filter: blur(18px) saturate(140%);\n  -webkit-backdrop-filter: blur(18px) saturate(140%);\n  transition: opacity 180ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);\n}\n\nhtml.dark .ee-lg-outline__menu {\n  background: rgba(16, 20, 26, 0.80);\n  border-color: rgba(255, 255, 255, 0.16);\n  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.45);\n}\n\n.ee-lg-outline:hover .ee-lg-outline__menu,\n.ee-lg-outline:focus-within .ee-lg-outline__menu {\n  opacity: 1;\n  pointer-events: auto;\n  transform: translateY(-50%) translateX(0);\n}\n\n.ee-lg-outline__item {\n  display: block;\n  width: 100%;\n  text-align: left;\n  border: 0;\n  background: transparent;\n  color: inherit;\n  font-size: 12px;\n  line-height: 1.4;\n  padding: 5px 8px;\n  border-radius: 8px;\n  cursor: pointer;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  opacity: 0.78;\n}\n\n.ee-lg-outline__item[data-level="2"] { padding-left: 16px; }\n.ee-lg-outline__item[data-level="3"] { padding-left: 24px; }\n.ee-lg-outline__item[data-level="4"] { padding-left: 32px; }\n.ee-lg-outline__item:hover,\n.ee-lg-outline__item[data-active="true"] {\n  opacity: 1;\n  background: rgba(15, 23, 32, 0.08);\n  font-weight: 600;\n}\n\nhtml.dark .ee-lg-outline__item:hover,\nhtml.dark .ee-lg-outline__item[data-active="true"] {\n  background: rgba(255, 255, 255, 0.12);\n}\n\n/* 8. Reading Progress Shimmer Bar & Time Pill */\n.ee-lg-progress-bar {\n  position: fixed;\n  top: 0;\n  left: 0;\n  right: 0;\n  height: 2px;\n  transform-origin: left center;\n  transform: scaleX(0);\n  pointer-events: none;\n  z-index: 40;\n  background: linear-gradient(90deg, rgba(120, 140, 160, 0.45), rgba(15, 23, 32, 0.78));\n  transition: transform 80ms linear;\n}\n\nhtml.dark .ee-lg-progress-bar {\n  background: linear-gradient(90deg, rgba(200, 216, 232, 0.35), rgba(255, 255, 255, 0.90));\n}\n\n.ee-lg-progress-pill {\n  position: fixed;\n  right: 14px;\n  bottom: 14px;\n  z-index: 32;\n  padding: 5px 11px;\n  border-radius: 999px;\n  font-size: 11.5px;\n  font-weight: 600;\n  font-variant-numeric: tabular-nums;\n  pointer-events: none;\n  color: rgb(20, 26, 32);\n  background: rgba(255, 255, 255, 0.72);\n  border: 1px solid rgba(255, 255, 255, 0.65);\n  box-shadow: 0 6px 20px rgba(10, 16, 24, 0.12);\n  backdrop-filter: blur(14px);\n  -webkit-backdrop-filter: blur(14px);\n}\n\nhtml.dark .ee-lg-progress-pill {\n  color: rgba(244, 248, 252, 0.92);\n  background: rgba(16, 20, 26, 0.72);\n  border-color: rgba(255, 255, 255, 0.16);\n}\n' : "";
   if (!css) return null;
   let styleEl = document.getElementById(FALLBACK_STYLE_ID);
   if (!styleEl) {
@@ -3440,7 +3947,16 @@ async function loadSettings(context) {
     windowFog,
     opticalScan,
     desktopWindowMaterial,
-    desktopMaterialMode
+    desktopMaterialMode,
+    appearanceMode,
+    materialPalette,
+    oledDark,
+    readingWidth,
+    fontPreset,
+    autoHideScrollbar,
+    memoListStyle,
+    floatingOutline,
+    readingProgress
   ] = await Promise.all([
     context.settings.get("surface_mode").catch(() => null),
     context.settings.get("refraction_strength").catch(() => null),
@@ -3451,13 +3967,23 @@ async function loadSettings(context) {
     context.settings.get("window_fog").catch(() => null),
     context.settings.get("optical_scan").catch(() => null),
     context.settings.get("desktop_window_material").catch(() => null),
-    context.settings.get("desktop_material_mode").catch(() => null)
+    context.settings.get("desktop_material_mode").catch(() => null),
+    context.settings.get("appearance_mode").catch(() => null),
+    context.settings.get("material_palette").catch(() => null),
+    context.settings.get("oled_dark").catch(() => null),
+    context.settings.get("reading_width").catch(() => null),
+    context.settings.get("font_preset").catch(() => null),
+    context.settings.get("auto_hide_scrollbar").catch(() => null),
+    context.settings.get("memo_list_style").catch(() => null),
+    context.settings.get("floating_outline").catch(() => null),
+    context.settings.get("reading_progress").catch(() => null)
   ]);
   const resolvedClarity = glassClarity === "ultra-clear" || glassClarity === "crystal" || glassClarity === "balanced" ? glassClarity : DEFAULT_SETTINGS.glassClarity;
   const resolvedOpacity = parseGlassOpacity(
     glassOpacity,
     CLARITY_OPACITY_PRESETS[resolvedClarity]
   );
+  const resolvedMaterialMode = desktopMaterialMode === "mica" || desktopMaterialMode === "glass" || desktopMaterialMode === "none" ? desktopMaterialMode : desktopWindowMaterial === false ? "none" : DEFAULT_SETTINGS.desktopMaterialMode;
   return {
     surfaceMode: surfaceMode === "clear" || surfaceMode === "frosted" ? surfaceMode : DEFAULT_SETTINGS.surfaceMode,
     refractionStrength: refractionStrength === "subtle" || refractionStrength === "balanced" || refractionStrength === "pronounced" ? refractionStrength : DEFAULT_SETTINGS.refractionStrength,
@@ -3467,8 +3993,17 @@ async function loadSettings(context) {
     glassOpacity: resolvedOpacity,
     windowFog: windowFog === "low" || windowFog === "medium" || windowFog === "high" ? windowFog : DEFAULT_SETTINGS.windowFog,
     opticalScan: typeof opticalScan === "boolean" ? opticalScan : DEFAULT_SETTINGS.opticalScan,
-    desktopWindowMaterial: typeof desktopWindowMaterial === "boolean" ? desktopWindowMaterial : DEFAULT_SETTINGS.desktopWindowMaterial,
-    desktopMaterialMode: desktopMaterialMode === "mica" || desktopMaterialMode === "glass" || desktopMaterialMode === "none" ? desktopMaterialMode : DEFAULT_SETTINGS.desktopMaterialMode
+    desktopWindowMaterial: resolvedMaterialMode !== "none",
+    desktopMaterialMode: resolvedMaterialMode,
+    appearanceMode: appearanceMode === "auto" || appearanceMode === "light" || appearanceMode === "dark" ? appearanceMode : DEFAULT_SETTINGS.appearanceMode,
+    materialPalette: materialPalette === "marble" || materialPalette === "champagne" || materialPalette === "slate" ? materialPalette : DEFAULT_SETTINGS.materialPalette,
+    oledDark: typeof oledDark === "boolean" ? oledDark : DEFAULT_SETTINGS.oledDark,
+    readingWidth: readingWidth === "focus" || readingWidth === "balanced" || readingWidth === "wide" || readingWidth === "full" ? readingWidth : DEFAULT_SETTINGS.readingWidth,
+    fontPreset: fontPreset === "system" || fontPreset === "serif" || fontPreset === "relaxed" ? fontPreset : DEFAULT_SETTINGS.fontPreset,
+    autoHideScrollbar: typeof autoHideScrollbar === "boolean" ? autoHideScrollbar : DEFAULT_SETTINGS.autoHideScrollbar,
+    memoListStyle: memoListStyle === "cards" || memoListStyle === "lines" ? memoListStyle : DEFAULT_SETTINGS.memoListStyle,
+    floatingOutline: typeof floatingOutline === "boolean" ? floatingOutline : DEFAULT_SETTINGS.floatingOutline,
+    readingProgress: typeof readingProgress === "boolean" ? readingProgress : DEFAULT_SETTINGS.readingProgress
   };
 }
 var activeDispose = null;
@@ -3504,44 +4039,53 @@ var plugin = {
       settings.windowFog,
       env.reducedMotion
     );
-    mergeEngine.start();
-    mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+    if (settings.weatherMode === "merge") {
+      mergeEngine.start();
+      mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+    }
     const enhancer = new EdgeEverGlassEnhancer(document, settings, env, (overlayEl) => {
       if (settings.opticalScan) scanCtrl.triggerOnElement(overlayEl);
     });
     enhancer.start();
+    const readingEnhancer = new ReadingEnhancer(
+      document,
+      settings.floatingOutline,
+      settings.readingProgress
+    );
+    readingEnhancer.start();
     let desktopMaterialApplied = null;
+    let cachedSupportsMaterial = null;
+    let matReqSeq = 0;
     let lastReassertTs = 0;
     const syncDesktopWindowMaterial = async (force = false) => {
       if (!context.ui.window) return;
-      const desired = !settings.desktopWindowMaterial || env.reducedTransparency ? "none" : settings.desktopMaterialMode;
+      if (cachedSupportsMaterial === false) return;
+      const desired = env.reducedTransparency ? "none" : settings.desktopMaterialMode;
       if (!force && desktopMaterialApplied === desired) return;
+      const reqSeq = ++matReqSeq;
       try {
-        const caps = await context.ui.window.getCapabilities();
-        if (!caps.supportsMaterial) return;
+        if (cachedSupportsMaterial === null) {
+          const caps = await context.ui.window.getCapabilities();
+          if (reqSeq !== matReqSeq) return;
+          cachedSupportsMaterial = Boolean(caps.supportsMaterial);
+          if (!cachedSupportsMaterial) return;
+        }
         if (desired !== "none") {
           const res = await context.ui.window.setMaterial({
             material: desired,
             transparentBackground: true
           });
-          desktopMaterialApplied = res.applied ? desired : "none";
+          if (reqSeq === matReqSeq) desktopMaterialApplied = res.applied ? desired : "none";
         } else {
           await context.ui.window.setMaterial({ material: "none", transparentBackground: false });
-          desktopMaterialApplied = "none";
+          if (reqSeq === matReqSeq) desktopMaterialApplied = "none";
         }
       } catch {
       }
     };
     void syncDesktopWindowMaterial(true);
-    const opacitySubscribers = /* @__PURE__ */ new Set();
     const uiSubscribers = /* @__PURE__ */ new Set();
-    const notifyOpacity = () => {
-      for (const fn of opacitySubscribers) {
-        try {
-          fn(settings.glassOpacity);
-        } catch {
-        }
-      }
+    const notifyUi = () => {
       for (const fn of uiSubscribers) {
         try {
           fn();
@@ -3559,19 +4103,27 @@ var plugin = {
         settings.windowFog,
         env.reducedMotion
       );
-      mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
-      mergeEngine.update(isMerge, settings.rainIntensity, settings.windowFog, env.reducedMotion);
+      if (isMerge) {
+        mergeEngine.start();
+        mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+        mergeEngine.update(true, settings.rainIntensity, settings.windowFog, env.reducedMotion);
+      } else {
+        mergeEngine.dispose();
+      }
       enhancer.update(settings, env);
+      readingEnhancer.update(settings.floatingOutline, settings.readingProgress);
       scanCtrl.update(settings.opticalScan, env.reducedMotion);
-      notifyOpacity();
+      notifyUi();
       void syncDesktopWindowMaterial();
     };
     const applyBackground = (next) => {
       customBg = next;
       bgLayer.update(customBg);
       rainWindow.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
-      mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
-      notifyOpacity();
+      if (settings.weatherMode === "merge") {
+        mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+      }
+      notifyUi();
     };
     let settingsLoadSeq = 0;
     let internalSettingWrites = 0;
@@ -3586,7 +4138,16 @@ var plugin = {
         ["windowFog", "window_fog"],
         ["opticalScan", "optical_scan"],
         ["desktopWindowMaterial", "desktop_window_material"],
-        ["desktopMaterialMode", "desktop_material_mode"]
+        ["desktopMaterialMode", "desktop_material_mode"],
+        ["appearanceMode", "appearance_mode"],
+        ["materialPalette", "material_palette"],
+        ["oledDark", "oled_dark"],
+        ["readingWidth", "reading_width"],
+        ["fontPreset", "font_preset"],
+        ["autoHideScrollbar", "auto_hide_scrollbar"],
+        ["memoListStyle", "memo_list_style"],
+        ["floatingOutline", "floating_outline"],
+        ["readingProgress", "reading_progress"]
       ];
       settingsLoadSeq++;
       settings = { ...settings, ...patch };
@@ -3641,10 +4202,12 @@ var plugin = {
         bgLayer.reassert();
         enhancer.reassert();
         rainWindow.resume();
-        mergeEngine.resume();
+        if (settings.weatherMode === "merge") {
+          mergeEngine.resume();
+        }
         if (forceDesktopMaterial) {
           const html = document.documentElement;
-          const shouldHaveNativeTransparent = Boolean(settings.desktopWindowMaterial && !env.reducedTransparency) && html.getAttribute("data-ee-lg-desktop-shell") !== "true";
+          const shouldHaveNativeTransparent = settings.desktopMaterialMode !== "none" && !env.reducedTransparency;
           const alreadyTransparent = html.getAttribute("data-edgeever-window-transparent") === "true";
           if (shouldHaveNativeTransparent && !alreadyTransparent) {
             void syncDesktopWindowMaterial(true);
@@ -3672,12 +4235,17 @@ var plugin = {
       window.addEventListener("focus", onWindowFocus);
       window.addEventListener("pageshow", onPageShow);
     }
+    let lastIsDark = document.documentElement.classList.contains("dark");
     const darkObserver = typeof MutationObserver !== "undefined" ? new MutationObserver((records) => {
       if (isReasserting) return;
       const html = document.documentElement;
       const classChanged = records.some((r) => r.attributeName === "class");
       if (classChanged) {
-        applyAll();
+        const nextIsDark = html.classList.contains("dark");
+        if (nextIsDark !== lastIsDark) {
+          lastIsDark = nextIsDark;
+          applyAll();
+        }
         return;
       }
       const curCanvas = html.style.getPropertyValue("--workspace-canvas").trim();
@@ -3700,8 +4268,11 @@ var plugin = {
           getBackground: () => customBg,
           onPreviewBackground: (next) => applyBackground(next),
           onUpdateBackground: async (next) => {
-            applyBackground(next);
+            const prev = customBg;
             await saveCustomBackground(context, next);
+            if (prev.src !== next.src || prev.fit !== next.fit || prev.dim !== next.dim || prev.fileName !== next.fileName) {
+              applyBackground(next);
+            }
           }
         });
       }
@@ -3721,10 +4292,14 @@ var plugin = {
           onPreviewOpacity: (opacity) => {
             settings = { ...settings, glassOpacity: clamp(Math.round(opacity), 0, 85) };
             enhancer.update(settings, env);
-            notifyOpacity();
           },
           onOpenBackgroundWindow: () => {
             void context.ui.panels.open(BACKGROUND_PANEL_ID);
+          },
+          onPreviewBackground: (next) => applyBackground(next),
+          onUpdateBackground: async (next) => {
+            await saveCustomBackground(context, next);
+            applyBackground(next);
           },
           onTriggerScan: (el) => {
             scanCtrl.update(true, env.reducedMotion);
@@ -3749,7 +4324,7 @@ var plugin = {
     });
     const disposeToggleWeatherCmd = context.commands.register({
       id: "cycle-weather-mode",
-      title: "\u5207\u6362\u5929\u6C14\u7279\u6548\uFF083D \u96EA\u666F / \u771F\u5B9E\u96E8\u7A97 / \u6C34\u73E0\u878D\u5408 / \u5E72\u71E5\u73BB\u7483\uFF09",
+      title: "\u5207\u6362\u73BB\u7483\u5929\u6C14\u6A21\u5F0F",
       run: async () => {
         const order = ["snow", "rain", "merge", "dry"];
         const next = order[(order.indexOf(settings.weatherMode) + 1) % order.length];
@@ -3767,7 +4342,7 @@ var plugin = {
     try {
       const reg = context.ui.sidebar?.registerItem?.({
         id: "liquid-glass-studio",
-        label: "\u6DB2\u6001\u73BB\u7483 \xB7 \u900F\u660E\u4E0E\u96E8\u96EA",
+        label: "\u6DB2\u6001\u73BB\u7483",
         icon: "sparkles",
         onClick: () => context.ui.panels.open(INSPECTOR_PANEL_ID)
       });
@@ -3778,36 +4353,12 @@ var plugin = {
       }
     } catch {
     }
-    const pluginBridge = {
-      openInspector: () => context.ui.panels.open(INSPECTOR_PANEL_ID),
-      openBackground: () => context.ui.panels.open(BACKGROUND_PANEL_ID),
-      getOpacity: () => settings.glassOpacity,
-      previewOpacity: (opacity) => {
-        settings = { ...settings, glassOpacity: clamp(Math.round(opacity), 0, 85) };
-        enhancer.update(settings, env);
-        notifyOpacity();
-      },
-      setOpacity: (opacity) => patchSettings({ glassOpacity: clamp(Math.round(opacity), 0, 85) }),
-      reassert: () => reassertTransparency(true),
-      onOpacityChange: (fn) => {
-        opacitySubscribers.add(fn);
-        return () => opacitySubscribers.delete(fn);
-      }
-    };
-    if (typeof window !== "undefined") {
-      window.__eeLgPluginBridge = pluginBridge;
-    }
     const cleanup = () => {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       if (typeof window !== "undefined") {
         window.removeEventListener("focus", onWindowFocus);
         window.removeEventListener("pageshow", onPageShow);
-        const winRec = window;
-        if (winRec.__eeLgPluginBridge === pluginBridge) {
-          delete winRec.__eeLgPluginBridge;
-        }
       }
-      opacitySubscribers.clear();
       uiSubscribers.clear();
       disposeSidebarItem?.();
       darkObserver?.disconnect();
@@ -3820,6 +4371,7 @@ var plugin = {
       disposeInspectorCmd();
       disposeToggleWeatherCmd();
       scanCtrl.dispose();
+      readingEnhancer.dispose();
       enhancer.dispose();
       rainWindow.dispose();
       mergeEngine.dispose();

@@ -73,6 +73,14 @@ export async function saveCustomBackground(
       if (normalized.src) await context.storage.set(STORAGE_KEY, normalized);
       else await context.storage.remove(STORAGE_KEY);
       storedPrimary = true;
+      // Clear legacy localStorage fallback once primary storage succeeds so old images never resurrect.
+      if (typeof localStorage !== "undefined") {
+        try {
+          localStorage.removeItem(FALLBACK_LS_KEY);
+        } catch {
+          // Ignore secondary cleanup error
+        }
+      }
     } catch {
       // If plugin storage failed, attempt to clear stale value so fallback does not diverge.
       try {
@@ -83,7 +91,7 @@ export async function saveCustomBackground(
     }
   }
 
-  if (typeof localStorage !== "undefined") {
+  if (!storedPrimary && typeof localStorage !== "undefined") {
     try {
       if (normalized.src) localStorage.setItem(FALLBACK_LS_KEY, JSON.stringify(normalized));
       else localStorage.removeItem(FALLBACK_LS_KEY);
@@ -140,12 +148,20 @@ export function compressImageFileToDataUrl(file: File, maxDimension = 2048): Pro
           [Math.min(safeMax, 1440), 0.78],
           [Math.min(safeMax, 1080), 0.70],
         ];
-        let best = dataUrl;
+        let best: string | null = null;
         for (const [limit, q] of steps) {
           const encoded = encodeAt(limit, q);
           if (encoded === null) break;
           best = encoded;
           if (best.length <= MAX_DATA_URL_CHARS) break;
+        }
+        if (!best) {
+          reject(new Error("当前浏览器无法压缩该图片，请换一张较小的图片或改用图片链接。"));
+          return;
+        }
+        if (best.length > MAX_DATA_URL_CHARS) {
+          reject(new Error("图片压缩后仍超出本地存储上限，请换一张更小的图片或改用图片链接。"));
+          return;
         }
         resolve(best);
       };

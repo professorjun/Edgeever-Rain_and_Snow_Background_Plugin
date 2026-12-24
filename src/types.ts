@@ -6,6 +6,11 @@ export type GlassClarity = "ultra-clear" | "crystal" | "balanced";
 export type WindowFog = "low" | "medium" | "high";
 export type BackgroundFit = "cover" | "contain";
 export type DesktopMaterialMode = "mica" | "glass" | "none";
+export type AppearanceMode = "auto" | "light" | "dark";
+export type MaterialPalette = "marble" | "champagne" | "slate";
+export type ReadingWidth = "focus" | "balanced" | "wide" | "full";
+export type FontPreset = "system" | "serif" | "relaxed";
+export type MemoListStyle = "cards" | "lines";
 
 export interface CustomBackgroundConfig {
   src: string | null;
@@ -46,6 +51,15 @@ export interface LiquidGlassSettings {
   opticalScan: boolean;
   desktopWindowMaterial: boolean;
   desktopMaterialMode: DesktopMaterialMode;
+  appearanceMode: AppearanceMode;
+  materialPalette: MaterialPalette;
+  oledDark: boolean;
+  readingWidth: ReadingWidth;
+  fontPreset: FontPreset;
+  autoHideScrollbar: boolean;
+  memoListStyle: MemoListStyle;
+  floatingOutline: boolean;
+  readingProgress: boolean;
 }
 
 export const DEFAULT_SETTINGS: LiquidGlassSettings = {
@@ -59,6 +73,15 @@ export const DEFAULT_SETTINGS: LiquidGlassSettings = {
   opticalScan: false,
   desktopWindowMaterial: true,
   desktopMaterialMode: "mica",
+  appearanceMode: "auto",
+  materialPalette: "marble",
+  oledDark: false,
+  readingWidth: "balanced",
+  fontPreset: "system",
+  autoHideScrollbar: false,
+  memoListStyle: "cards",
+  floatingOutline: true,
+  readingProgress: true,
 };
 
 export interface PluginThemeState {

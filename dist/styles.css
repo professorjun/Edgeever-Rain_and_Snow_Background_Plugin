@@ -369,10 +369,11 @@ html[data-ee-lg-active="true"] .edgeever-workspace-editor .ProseMirror {
   color: var(--color-ink);
 }
 
-/* Deepened high-contrast typography tokens inside transparent sidebar & memo list
- * so note titles, excerpts, timestamps, and tags stay crisp and never wash out to gray. */
+/* Deepened high-contrast typography tokens inside transparent sidebar, memo list & editor
+ * so note titles, body text, excerpts, timestamps, and tags stay crisp and never wash out to gray. */
 html[data-ee-lg-active="true"] .edgeever-workspace-sidebar,
-html[data-ee-lg-active="true"] .edgeever-workspace-memo-list {
+html[data-ee-lg-active="true"] .edgeever-workspace-memo-list,
+html[data-ee-lg-active="true"] .edgeever-workspace-editor {
   --slate-950-rgb: 10 14 18;
   --slate-900-rgb: 14 19 24;
   --slate-800-rgb: 22 28 34;
@@ -384,7 +385,8 @@ html[data-ee-lg-active="true"] .edgeever-workspace-memo-list {
 }
 
 html.dark[data-ee-lg-active="true"] .edgeever-workspace-sidebar,
-html.dark[data-ee-lg-active="true"] .edgeever-workspace-memo-list {
+html.dark[data-ee-lg-active="true"] .edgeever-workspace-memo-list,
+html.dark[data-ee-lg-active="true"] .edgeever-workspace-editor {
   --slate-950-rgb: 252 254 255;
   --slate-900-rgb: 246 249 252;
   --slate-800-rgb: 236 241 246;
@@ -393,6 +395,15 @@ html.dark[data-ee-lg-active="true"] .edgeever-workspace-memo-list {
   --slate-500-rgb: 194 205 216;
   --slate-400-rgb: 176 188 200;
   --muted-foreground: 210 18% 80%;
+}
+
+/* Subtle readability veil on text when panels are set to 0% full transparency */
+html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-editor .ProseMirror {
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.72);
+}
+
+html.dark[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-editor .ProseMirror {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
 }
 
 /* Clean Transparent Glass Note Cards */
@@ -798,6 +809,69 @@ html.dark .ee-lg-seg {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
 }
 
+.ee-lg-seg__btn:disabled,
+.ee-lg-seg__btn[aria-disabled="true"] {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.ee-lg-studio-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(15, 23, 32, 0.08);
+  margin-bottom: 10px;
+}
+
+html.dark .ee-lg-studio-tabs {
+  background: rgba(255, 255, 255, 0.10);
+}
+
+.ee-lg-studio-tab {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 6px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.ee-lg-studio-tab[aria-selected="true"] {
+  background: rgba(15, 23, 32, 0.88);
+  color: #ffffff;
+}
+
+html.dark .ee-lg-studio-tab[aria-selected="true"] {
+  background: rgba(255, 255, 255, 0.92);
+  color: #101418;
+}
+
+.ee-lg-advanced {
+  margin-top: 8px;
+  border-top: 1px dashed rgba(15, 23, 32, 0.14);
+  padding-top: 8px;
+}
+
+html.dark .ee-lg-advanced {
+  border-top-color: rgba(255, 255, 255, 0.16);
+}
+
+.ee-lg-advanced > summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.72;
+  user-select: none;
+  margin-bottom: 8px;
+}
+
+.ee-lg-advanced > summary:hover {
+  opacity: 1;
+}
+
 .ee-lg-slider-wrap {
   display: flex;
   align-items: center;
@@ -1145,4 +1219,289 @@ html.dark .ee-lg-bg-error {
   font-size: 14px;
   font-weight: 500;
   cursor: pointer;
+}
+
+/* =========================================================================
+ * bilalgursen/liquid-glass Inspired Architectural Materials & Reading Polish
+ * ========================================================================= */
+
+/* 1. Architectural Material Palettes (restrained, zero neon/rainbow gradients) */
+html[data-ee-lg-active="true"][data-ee-lg-palette="champagne"] {
+  --ee-lg-edge-hairline: rgba(120, 96, 62, 0.16);
+  --ee-lg-edge-shine: rgba(255, 246, 224, 0.85);
+}
+
+html.dark[data-ee-lg-active="true"][data-ee-lg-palette="champagne"],
+html[data-ee-lg-active="true"][data-ee-lg-appearance="dark"][data-ee-lg-palette="champagne"] {
+  --ee-lg-edge-hairline: rgba(226, 198, 146, 0.24);
+  --ee-lg-edge-shine: rgba(255, 236, 198, 0.42);
+}
+
+html[data-ee-lg-active="true"][data-ee-lg-palette="slate"] {
+  --ee-lg-edge-hairline: rgba(58, 72, 88, 0.18);
+  --ee-lg-edge-shine: rgba(238, 244, 250, 0.84);
+}
+
+html[data-ee-lg-active="true"][data-ee-lg-palette="marble"],
+html[data-ee-lg-active="true"]:not([data-ee-lg-palette]) {
+  --ee-lg-edge-hairline: rgba(15, 23, 32, 0.12);
+  --ee-lg-edge-shine: rgba(255, 255, 255, 0.90);
+}
+
+/* Three-layer architectural glass edge (hairline + top shine + subtle inner sheen) */
+html[data-ee-lg-active="true"] .edgeever-workspace-sidebar,
+html[data-ee-lg-active="true"] .edgeever-workspace-memo-list {
+  box-shadow:
+    inset -1px 0 0 var(--ee-lg-edge-hairline),
+    inset 0 1px 0 var(--ee-lg-edge-shine);
+}
+
+/* 2. OLED Pure Black Dark Mode */
+html[data-ee-lg-active="true"][data-ee-lg-oled="true"].dark,
+html[data-ee-lg-active="true"][data-ee-lg-oled="true"][data-ee-lg-appearance="dark"] {
+  background-color: #000000 !important;
+}
+
+html[data-ee-lg-active="true"][data-ee-lg-oled="true"].dark .edgeever-workspace-shell,
+html[data-ee-lg-active="true"][data-ee-lg-oled="true"][data-ee-lg-appearance="dark"] .edgeever-workspace-shell {
+  background-color: #000000;
+}
+
+html[data-ee-lg-active="true"][data-ee-lg-oled="true"].dark .edgeever-workspace-sidebar,
+html[data-ee-lg-active="true"][data-ee-lg-oled="true"].dark .edgeever-workspace-memo-list,
+html[data-ee-lg-active="true"][data-ee-lg-oled="true"][data-ee-lg-appearance="dark"] .edgeever-workspace-sidebar,
+html[data-ee-lg-active="true"][data-ee-lg-oled="true"][data-ee-lg-appearance="dark"] .edgeever-workspace-memo-list {
+  box-shadow:
+    inset -1px 0 0 rgba(255, 255, 255, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+/* 3. Reading Width Presets */
+html[data-ee-lg-active="true"][data-ee-lg-width="focus"] .edgeever-workspace-editor .ProseMirror {
+  max-width: 640px;
+  margin-inline: auto;
+}
+
+html[data-ee-lg-active="true"][data-ee-lg-width="balanced"] .edgeever-workspace-editor .ProseMirror {
+  max-width: 780px;
+  margin-inline: auto;
+}
+
+html[data-ee-lg-active="true"][data-ee-lg-width="wide"] .edgeever-workspace-editor .ProseMirror {
+  max-width: 920px;
+  margin-inline: auto;
+}
+
+html[data-ee-lg-active="true"][data-ee-lg-width="full"] .edgeever-workspace-editor .ProseMirror {
+  max-width: none;
+}
+
+/* 4. Local Zero-CDN Typography Presets */
+html[data-ee-lg-active="true"][data-ee-lg-font="serif"] .edgeever-workspace-editor .ProseMirror {
+  font-family: Georgia, "Songti SC", "STSong", "Noto Serif SC", "SimSun", serif;
+  letter-spacing: 0.01em;
+}
+
+html[data-ee-lg-active="true"][data-ee-lg-font="relaxed"] .edgeever-workspace-editor .ProseMirror {
+  line-height: 1.85;
+  letter-spacing: 0.02em;
+}
+
+/* 5. Auto-Hide Scrollbars */
+html[data-ee-lg-active="true"][data-ee-lg-hide-scrollbar="true"] *::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+html[data-ee-lg-active="true"][data-ee-lg-hide-scrollbar="true"] *::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+
+html[data-ee-lg-active="true"][data-ee-lg-hide-scrollbar="true"] *:hover::-webkit-scrollbar-thumb {
+  background: rgba(120, 134, 148, 0.36);
+}
+
+html[data-ee-lg-active="true"][data-ee-lg-hide-scrollbar="true"] * {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+html[data-ee-lg-active="true"][data-ee-lg-hide-scrollbar="true"] *:hover {
+  scrollbar-color: rgba(120, 134, 148, 0.36) transparent;
+}
+
+/* 6. Minimal Hairline Note List Style */
+html[data-ee-lg-active="true"][data-ee-lg-list-style="lines"] .edgeever-workspace-memo-list article {
+  margin: 0 !important;
+  border-radius: 0 !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--workspace-divider, rgba(15, 23, 32, 0.08)) !important;
+  box-shadow: none !important;
+}
+
+/* 7. Floating Liquid Glass Outline */
+.ee-lg-outline {
+  position: fixed;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 32;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  pointer-events: auto;
+}
+
+.ee-lg-outline__ticks {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+html.dark .ee-lg-outline__ticks {
+  background: rgba(14, 18, 22, 0.34);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.ee-lg-outline__tick {
+  display: block;
+  height: 2px;
+  width: 14px;
+  border-radius: 999px;
+  background: rgba(18, 24, 32, 0.36);
+  transition: width 160ms ease, background-color 160ms ease;
+}
+
+.ee-lg-outline__tick[data-level="2"] { width: 11px; }
+.ee-lg-outline__tick[data-level="3"] { width: 8px; }
+.ee-lg-outline__tick[data-level="4"] { width: 6px; }
+.ee-lg-outline__tick[data-active="true"] {
+  width: 18px;
+  background: rgba(15, 23, 32, 0.90);
+}
+
+html.dark .ee-lg-outline__tick {
+  background: rgba(255, 255, 255, 0.32);
+}
+
+html.dark .ee-lg-outline__tick[data-active="true"] {
+  background: rgba(255, 255, 255, 0.92);
+}
+
+.ee-lg-outline__menu {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%) translateX(8px);
+  opacity: 0;
+  pointer-events: none;
+  min-width: 190px;
+  max-width: 260px;
+  max-height: 62vh;
+  overflow-y: auto;
+  padding: 8px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  box-shadow: 0 12px 32px rgba(10, 16, 24, 0.16);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  transition: opacity 180ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html.dark .ee-lg-outline__menu {
+  background: rgba(16, 20, 26, 0.80);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.45);
+}
+
+.ee-lg-outline:hover .ee-lg-outline__menu,
+.ee-lg-outline:focus-within .ee-lg-outline__menu {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(-50%) translateX(0);
+}
+
+.ee-lg-outline__item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 5px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.78;
+}
+
+.ee-lg-outline__item[data-level="2"] { padding-left: 16px; }
+.ee-lg-outline__item[data-level="3"] { padding-left: 24px; }
+.ee-lg-outline__item[data-level="4"] { padding-left: 32px; }
+.ee-lg-outline__item:hover,
+.ee-lg-outline__item[data-active="true"] {
+  opacity: 1;
+  background: rgba(15, 23, 32, 0.08);
+  font-weight: 600;
+}
+
+html.dark .ee-lg-outline__item:hover,
+html.dark .ee-lg-outline__item[data-active="true"] {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* 8. Reading Progress Shimmer Bar & Time Pill */
+.ee-lg-progress-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  transform-origin: left center;
+  transform: scaleX(0);
+  pointer-events: none;
+  z-index: 40;
+  background: linear-gradient(90deg, rgba(120, 140, 160, 0.45), rgba(15, 23, 32, 0.78));
+  transition: transform 80ms linear;
+}
+
+html.dark .ee-lg-progress-bar {
+  background: linear-gradient(90deg, rgba(200, 216, 232, 0.35), rgba(255, 255, 255, 0.90));
+}
+
+.ee-lg-progress-pill {
+  position: fixed;
+  right: 14px;
+  bottom: 14px;
+  z-index: 32;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  color: rgb(20, 26, 32);
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow: 0 6px 20px rgba(10, 16, 24, 0.12);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+html.dark .ee-lg-progress-pill {
+  color: rgba(244, 248, 252, 0.92);
+  background: rgba(16, 20, 26, 0.72);
+  border-color: rgba(255, 255, 255, 0.16);
 }

@@ -1,6 +1,6 @@
 {
   "name": "edgeever-liquid-glass",
-  "version": "3.7.1",
+  "version": "3.8.0",
   "author": "LWY",
   "private": true,
   "type": "module",
@@ -11,5 +11,10 @@
     "dev": "node scripts/dev-server.mjs",
     "typecheck": "npx tsc -p tsconfig.json --noEmit",
     "test": "npx vitest run"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
   }
 }
