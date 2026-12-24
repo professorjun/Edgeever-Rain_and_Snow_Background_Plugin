@@ -1,9 +1,6 @@
 export type SurfaceMode = "clear" | "frosted";
 export type RefractionStrength = "subtle" | "balanced" | "pronounced";
-export type WeatherMode = "rain" | "snow" | "merge" | "dry";
-export type RainIntensity = "off" | "light" | "medium" | "heavy";
 export type GlassClarity = "ultra-clear" | "crystal" | "balanced";
-export type WindowFog = "low" | "medium" | "high";
 export type BackgroundFit = "cover" | "contain";
 export type DesktopMaterialMode = "mica" | "glass" | "none";
 export type AppearanceMode = "auto" | "light" | "dark";
@@ -43,11 +40,9 @@ export function parseGlassOpacity(raw: unknown, fallback: number): number {
 export interface LiquidGlassSettings {
   surfaceMode: SurfaceMode;
   refractionStrength: RefractionStrength;
-  weatherMode: WeatherMode;
-  rainIntensity: RainIntensity;
+  rainEffect: boolean;
   glassClarity: GlassClarity;
   glassOpacity: number;
-  windowFog: WindowFog;
   opticalScan: boolean;
   desktopWindowMaterial: boolean;
   desktopMaterialMode: DesktopMaterialMode;
@@ -65,14 +60,12 @@ export interface LiquidGlassSettings {
 export const DEFAULT_SETTINGS: LiquidGlassSettings = {
   surfaceMode: "clear",
   refractionStrength: "balanced",
-  weatherMode: "snow",
-  rainIntensity: "medium",
-  glassClarity: "crystal",
-  glassOpacity: 24,
-  windowFog: "medium",
+  rainEffect: true,
+  glassClarity: "ultra-clear",
+  glassOpacity: 0,
   opticalScan: false,
-  desktopWindowMaterial: true,
-  desktopMaterialMode: "mica",
+  desktopWindowMaterial: false,
+  desktopMaterialMode: "none",
   appearanceMode: "auto",
   materialPalette: "marble",
   oledDark: false,

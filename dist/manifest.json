@@ -5,11 +5,11 @@
   "version": "3.8.0",
   "apiVersion": "2",
   "settingsUi": "host",
-  "description": "Clean colorless Liquid Glass for EdgeEver with custom background image import window, transparent WebGL 3D snowfall / rain refraction, and 0%-85% continuous glass opacity.",
+  "description": "Clean colorless Liquid Glass for EdgeEver with custom background image import window, Codrops RainEffect WebGL raindrops, and 0%-85% continuous glass opacity.",
   "locales": {
     "zh-CN": {
-      "name": "液态玻璃 · 自定义背景与雨雪（Liquid Glass）",
-      "description": "去除内置假背景，提供专属「导入背景图片」窗口，支持本地上传/拖拽或图片链接；配合透明 WebGL 3D 景深雪景 / 真实雨窗折射与 0% 全透明滑条。"
+      "name": "液态玻璃 · 自定义背景与雨窗（Liquid Glass）",
+      "description": "纯净无色液态玻璃与自定义背景图片，内置 Codrops RainEffect 风格 WebGL 雨滴折射与 0% 全透明滑条。"
     }
   },
   "author": "LWY",
@@ -19,52 +19,15 @@
   "settings": {
     "fields": [
       {
-        "key": "weather_mode",
-        "type": "select",
-        "label": "Window weather effect",
-        "description": "Switch between transparent 3D depth-of-field snowfall, real rain refraction (on imported image), or dry glass.",
-        "default": "snow",
-        "options": [
-          { "value": "snow", "label": "3D Depth Snowfall (WebGL)" },
-          { "value": "rain", "label": "Real Rain Glass (WebGL Refraction)" },
-          { "value": "merge", "label": "Raindrop Merge (rainyday-style Canvas 2D)" },
-          { "value": "dry", "label": "Dry Clear Glass" }
-        ],
+        "key": "rain_effect",
+        "type": "boolean",
+        "label": "Glass raindrop effect",
+        "description": "Enable Codrops RainEffect WebGL raindrops with real refraction, condensation trails, and subtle 3D parallax.",
+        "default": true,
         "locales": {
           "zh-CN": {
-            "label": "玻璃天气特效模式",
-            "description": "一键切换透明 WebGL 3D 景深飘雪、真实雨窗折射、水珠碰撞融合（rainyday 风格）或干燥玻璃。",
-            "options": {
-              "snow": "3D 景深雪景（WebGL 飘雪）",
-              "rain": "真实雨窗（WebGL 折射）",
-              "merge": "水珠融合（rainyday 风格）",
-              "dry": "干燥玻璃（无雨雪）"
-            }
-          }
-        }
-      },
-      {
-        "key": "rain_intensity",
-        "type": "select",
-        "label": "Weather intensity",
-        "description": "Controls snowfall volume in Snow mode or raindrop density in Rain mode.",
-        "default": "medium",
-        "options": [
-          { "value": "off", "label": "Off" },
-          { "value": "light", "label": "Light (Flurries / mist)" },
-          { "value": "medium", "label": "Natural (Recommended)" },
-          { "value": "heavy", "label": "Heavy (Snowstorm / shower)" }
-        ],
-        "locales": {
-          "zh-CN": {
-            "label": "雨雪密度档位",
-            "description": "在雪景模式下控制 3D 飘雪密度，在雨窗模式下控制雨滴密度。",
-            "options": {
-              "off": "暂停",
-              "light": "轻柔（细雪 / 微雨）",
-              "medium": "自然（推荐）",
-              "heavy": "浓郁（纷雪 / 大雨）"
-            }
+            "label": "玻璃雨滴特效",
+            "description": "开启基于 Codrops RainEffect 的 WebGL 真实雨滴折射、表面张力融合与微距视差特效。"
           }
         }
       },
@@ -73,7 +36,7 @@
         "type": "number",
         "label": "Glass surface opacity (%)",
         "description": "Fine-tunes panel surface opacity from fully transparent (0%) to frosted (85%), synchronized with the studio slider.",
-        "default": 24,
+        "default": 0,
         "min": 0,
         "max": 85,
         "step": 1,
@@ -81,29 +44,6 @@
           "zh-CN": {
             "label": "玻璃底色浓度 / 不透明度（%）",
             "description": "按 1% 精度调节三栏玻璃透明程度（0% 全透明无模糊 — 85% 柔雾偏实），与光学工坊滑条实时同步。"
-          }
-        }
-      },
-      {
-        "key": "window_fog",
-        "type": "select",
-        "label": "Rain condensation mist",
-        "description": "Applies subtle condensation mist over imported background images in Rain mode.",
-        "default": "medium",
-        "options": [
-          { "value": "low", "label": "Subtle mist" },
-          { "value": "medium", "label": "Natural condensation (Recommended)" },
-          { "value": "high", "label": "Steamy rain window" }
-        ],
-        "locales": {
-          "zh-CN": {
-            "label": "雨窗凝雾浓度",
-            "description": "在雨窗模式下控制导入背景图上的自然水雾感，雨滴滑过后会擦出清澈水痕。",
-            "options": {
-              "low": "微雾清透",
-              "medium": "自然凝雾（推荐）",
-              "high": "浓郁雨雾"
-            }
           }
         }
       },
@@ -169,7 +109,7 @@
         "type": "select",
         "label": "Desktop window material type",
         "description": "Mica follows wallpaper only (no other-window color bleeding). Acrylic samples windows behind. None keeps solid/custom background.",
-        "default": "mica",
+        "default": "none",
         "options": [
           { "value": "mica", "label": "Mica (Wallpaper tint, stable)" },
           { "value": "glass", "label": "Acrylic (Samples windows behind)" },

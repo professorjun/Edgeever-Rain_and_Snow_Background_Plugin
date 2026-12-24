@@ -216,13 +216,19 @@ html.dark[data-ee-lg-active="true"][data-ee-lg-clarity="balanced"] {
  * ========================================================================== */
 
 html[data-ee-lg-active="true"],
-html[data-ee-lg-active="true"] body {
-  background: #F2F4F7;
+html[data-ee-lg-active="true"] body,
+html[data-ee-lg-active="true"][data-ee-lg-appearance="light"],
+html[data-ee-lg-active="true"][data-ee-lg-appearance="light"] body {
+  background: #F2F4F7 !important;
+  background-color: #F2F4F7 !important;
 }
 
 html.dark[data-ee-lg-active="true"],
-html.dark[data-ee-lg-active="true"] body {
-  background: #121519;
+html.dark[data-ee-lg-active="true"] body,
+html[data-ee-lg-active="true"][data-ee-lg-appearance="dark"],
+html[data-ee-lg-active="true"][data-ee-lg-appearance="dark"] body {
+  background: #121519 !important;
+  background-color: #121519 !important;
 }
 
 html[data-ee-lg-active="true"][data-ee-lg-has-bg="true"],
@@ -249,7 +255,7 @@ html[data-ee-lg-active="true"] .edgeever-workspace-shell {
 }
 
 /* Keep non-workspace routes (/plugins, /settings) transparent so opening Plugin Settings
- * never flashes back to an opaque white/slate backdrop covering the glass & weather layer. */
+ * never flashes back to an opaque white/slate backdrop covering the glass & custom background layer. */
 html[data-ee-lg-active="true"] #root > div[class*="bg-"],
 html[data-ee-lg-active="true"] #root > div[class*="min-h-"],
 html[data-ee-lg-active="true"] #root > main,
@@ -352,7 +358,7 @@ html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-edito
   -webkit-backdrop-filter: none !important;
 }
 
-/* Keep editor & mind-map canvas translucent so the real rain glass subtly shines through */
+/* Keep editor & mind-map canvas translucent so the glass background subtly shines through */
 html[data-ee-lg-active="true"] {
   --edgeever-diagram-canvas: transparent;
 }

@@ -34,7 +34,7 @@ export function mountBackgroundImportDialog(
         <div>
           <h2 class="ee-lg-inspector__title">导入背景图片</h2>
           <p class="ee-lg-inspector__subtitle">
-            支持本地上传/拖拽图片或粘贴图片链接。未导入时保持干净素底，导入后自动与透明玻璃和 3D 雪景/雨窗联动。
+            支持本地上传/拖拽图片或粘贴图片链接。未导入时保持干净素底，导入后自动与透明液态玻璃和雨滴折射联动。
           </p>
         </div>
       </header>

@@ -1,7 +1,7 @@
 /**
- * Optical & Real Rain Window Studio ("液态玻璃 · 雨窗光学工坊").
- * Monochrome, pure-glass verification panel for testing raindrop density,
- * glass condensation fog, transparency clarity, and clear SVG vs. frost refraction.
+ * Optical Studio ("液态玻璃 · 光学工坊").
+ * Monochrome, pure-glass verification panel for testing transparency clarity,
+ * custom background management, and clear SVG vs. frost refraction.
  */
 
 import { mountBackgroundImportDialog } from "./background-dialog";
@@ -13,10 +13,7 @@ import {
   type GlassClarity,
   type LiquidGlassSettings,
   type PluginContext,
-  type RainIntensity,
   type SurfaceMode,
-  type WeatherMode,
-  type WindowFog,
 } from "./types";
 
 export interface InspectorDeps {
@@ -37,27 +34,7 @@ const TABS = [
   { id: "notes", label: "笔记" },
   { id: "search", label: "检索" },
   { id: "graph", label: "导图" },
-  { id: "window", label: "雨窗" },
-];
-
-const WEATHER_OPTIONS: Array<{ value: WeatherMode; label: string }> = [
-  { value: "snow", label: "3D 景深雪景" },
-  { value: "rain", label: "真实雨窗" },
-  { value: "merge", label: "水珠融合" },
-  { value: "dry", label: "干燥玻璃" },
-];
-
-const RAIN_OPTIONS: Array<{ value: RainIntensity; label: string }> = [
-  { value: "off", label: "暂停" },
-  { value: "light", label: "轻柔" },
-  { value: "medium", label: "自然" },
-  { value: "heavy", label: "浓郁" },
-];
-
-const FOG_OPTIONS: Array<{ value: WindowFog; label: string }> = [
-  { value: "low", label: "微雾" },
-  { value: "medium", label: "自然凝雾" },
-  { value: "high", label: "浓郁雨雾" },
+  { id: "glass", label: "玻璃" },
 ];
 
 const CLARITY_OPTIONS: Array<{ value: GlassClarity; label: string }> = [
@@ -79,48 +56,32 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
     <div class="ee-lg-inspector">
       <header class="ee-lg-inspector__header">
         <div>
-          <h2 class="ee-lg-inspector__title">液态玻璃 · 雨雪窗光学工坊</h2>
+          <h2 class="ee-lg-inspector__title">液态玻璃 · 光学工坊</h2>
           <p class="ee-lg-inspector__subtitle">
-            一键切换「3D 景深雪景 / 真实雨窗 / 水珠融合 / 干燥玻璃」，并用 0% 全透明滑条实时微调玻璃质感。
+            用 0%–85% 透明滑条实时微调玻璃质感，并管理自定义背景图片与 SVG 曲面折射。
           </p>
         </div>
         <div class="ee-lg-inspector__badges" data-role="badges"></div>
       </header>
 
       <div class="ee-lg-studio-tabs" role="tablist" aria-label="液态玻璃设置分页">
-        <button type="button" role="tab" class="ee-lg-studio-tab" data-studio-tab="appearance" aria-selected="true">外观与雨雪</button>
+        <button type="button" role="tab" class="ee-lg-studio-tab" data-studio-tab="appearance" aria-selected="true">外观与玻璃</button>
         <button type="button" role="tab" class="ee-lg-studio-tab" data-studio-tab="background" aria-selected="false">背景图片</button>
       </div>
 
       <div data-studio-pane="appearance">
       <div class="ee-lg-inspector__toolbar">
         <div class="ee-lg-control-row">
-          <span class="ee-lg-control-label">天气模式</span>
-          <div class="ee-lg-seg" role="group" aria-label="玻璃天气模式">
-            ${WEATHER_OPTIONS.map(
-              (o) => `<button type="button" class="ee-lg-seg__btn" data-weather-pick="${o.value}">${o.label}</button>`,
-            ).join("")}
+          <span class="ee-lg-control-label">玻璃雨滴</span>
+          <div class="ee-lg-seg" role="group" aria-label="玻璃雨滴特效开关">
+            <button type="button" class="ee-lg-seg__btn" data-rain-toggle="on">开启</button>
+            <button type="button" class="ee-lg-seg__btn" data-rain-toggle="off">关闭</button>
           </div>
-          <span class="ee-lg-control-label">雨雪密度</span>
-          <div class="ee-lg-seg" role="group" aria-label="雨雪密度">
-            ${RAIN_OPTIONS.map(
-              (o) => `<button type="button" class="ee-lg-seg__btn" data-rain-pick="${o.value}">${o.label}</button>`,
-            ).join("")}
-          </div>
-        </div>
-
-        <div class="ee-lg-control-row">
           <span class="ee-lg-control-label">自定义背景</span>
           <button type="button" class="ee-lg-btn-solid" data-action="open-bg-window">
             切换至背景图片…
           </button>
           <span class="ee-lg-slider-hint" data-role="bg-status"></span>
-          <span class="ee-lg-control-label">玻璃凝雾</span>
-          <div class="ee-lg-seg" role="group" aria-label="玻璃凝雾浓度">
-            ${FOG_OPTIONS.map(
-              (o) => `<button type="button" class="ee-lg-seg__btn" data-fog-pick="${o.value}">${o.label}</button>`,
-            ).join("")}
-          </div>
         </div>
 
         <div class="ee-lg-control-row ee-lg-slider-row">
@@ -243,17 +204,10 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
   const renderState = () => {
     current = deps.getSettings();
     previewMode = current.surfaceMode;
-    const weatherTag =
-      current.weatherMode === "snow"
-        ? "3D 雪景"
-        : current.weatherMode === "rain"
-          ? "真实雨窗"
-          : current.weatherMode === "merge"
-            ? "水珠融合"
-            : "干燥玻璃";
+    const bg = deps.getBackground();
 
     badgesEl.innerHTML = `
-      <span class="ee-lg-badge">${weatherTag}</span>
+      <span class="ee-lg-badge">${current.rainEffect ? "玻璃雨滴" : "纯净玻璃"}</span>
       <span class="ee-lg-badge">透明度：${current.glassOpacity}%</span>
     `;
 
@@ -262,29 +216,15 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
       el.setAttribute("data-ee-lg-override-mode", previewMode);
     }
 
-    container.querySelectorAll<HTMLButtonElement>("[data-weather-pick]").forEach((btn) => {
-      btn.setAttribute("aria-pressed", String(btn.dataset.weatherPick === current.weatherMode));
+    container.querySelectorAll<HTMLButtonElement>("[data-rain-toggle]").forEach((btn) => {
+      const wantOn = btn.dataset.rainToggle === "on";
+      btn.setAttribute("aria-pressed", String(wantOn === current.rainEffect));
     });
 
-    const bg = deps.getBackground();
-    const isDry = current.weatherMode === "dry";
-    const fogApplies = current.weatherMode === "rain" || current.weatherMode === "merge";
     bgStatusEl.textContent = bg.src
       ? `已导入：${bg.fileName || "自定义图片"}`
-      : fogApplies
-        ? "当前无背景（导入图片后可体验折射效果）"
-        : "当前无背景（纯净素底）";
+      : "当前无背景（纯净素底）";
 
-    container.querySelectorAll<HTMLButtonElement>("[data-rain-pick]").forEach((btn) => {
-      btn.disabled = isDry;
-      btn.setAttribute("aria-disabled", String(isDry));
-      btn.setAttribute("aria-pressed", String(btn.dataset.rainPick === current.rainIntensity));
-    });
-    container.querySelectorAll<HTMLButtonElement>("[data-fog-pick]").forEach((btn) => {
-      btn.disabled = !fogApplies;
-      btn.setAttribute("aria-disabled", String(!fogApplies));
-      btn.setAttribute("aria-pressed", String(btn.dataset.fogPick === current.windowFog));
-    });
     container.querySelectorAll<HTMLButtonElement>("[data-clarity-pick]").forEach((btn) => {
       const presetKey = btn.dataset.clarityPick as GlassClarity;
       const matches = CLARITY_OPACITY_PRESETS[presetKey] === current.glassOpacity;
@@ -390,24 +330,12 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
     const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("button");
     if (!btn) return;
 
-    if (btn.dataset.weatherPick) {
-      void deps
-        .onPatchSettings({ weatherMode: btn.dataset.weatherPick as WeatherMode })
-        .then(() => renderState());
+    if (btn.dataset.rainToggle) {
+      const enabled = btn.dataset.rainToggle === "on";
+      void deps.onPatchSettings({ rainEffect: enabled }).then(() => renderState());
       return;
     }
-    if (btn.dataset.rainPick) {
-      void deps
-        .onPatchSettings({ rainIntensity: btn.dataset.rainPick as RainIntensity })
-        .then(() => renderState());
-      return;
-    }
-    if (btn.dataset.fogPick) {
-      void deps
-        .onPatchSettings({ windowFog: btn.dataset.fogPick as WindowFog })
-        .then(() => renderState());
-      return;
-    }
+
     if (btn.dataset.clarityPick) {
       const preset = btn.dataset.clarityPick as GlassClarity;
       const presetOpacity = CLARITY_OPACITY_PRESETS[preset];

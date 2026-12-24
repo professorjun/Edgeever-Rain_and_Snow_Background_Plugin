@@ -17,14 +17,6 @@ import { DEFAULT_CUSTOM_BG, normalizeCustomBg } from "../src/background-manager"
 import { detectBackdropSvgSupport } from "../src/env";
 import { computeGlassOpacityVars } from "../src/enhancer";
 import { GlassFilterRegistry } from "../src/filter-registry";
-import {
-  FRAGMENT_SHADER_SRC,
-  MAX_SNOW_PARTICLES,
-  SNOW_FRAGMENT_SHADER_SRC,
-  SNOW_VERTEX_SHADER_SRC,
-  VERTEX_SHADER_SRC,
-  buildSnowParticleBuffer,
-} from "../src/rain-glass-gl";
 import { computeScanPose } from "../src/scan-effect";
 import { parseGlassOpacity } from "../src/types";
 
@@ -70,48 +62,7 @@ describe("StyleKit Liquid Glass optics kernel", () => {
   });
 });
 
-describe("WebGL Real Rain Window shader & optical scan contracts", () => {
-  it("contains valid GLSL raindrop field, normal refraction, condensation wiping, and zero procedural fake backdrop", () => {
-    expect(VERTEX_SHADER_SRC).toContain("attribute vec2 aPos");
-    expect(FRAGMENT_SHADER_SRC).toContain("uniform sampler2D uTexSharp");
-    expect(FRAGMENT_SHADER_SRC).toContain("uniform sampler2D uTexFoggy");
-    expect(FRAGMENT_SHADER_SRC).toContain("uniform float uHasImage");
-    expect(FRAGMENT_SHADER_SRC).toContain("DropLayer");
-    expect(FRAGMENT_SHADER_SRC).toContain("StaticDrops");
-    expect(FRAGMENT_SHADER_SRC).toContain("refractedUv");
-    expect(FRAGMENT_SHADER_SRC).toContain("clearMask");
-    expect(SNOW_VERTEX_SHADER_SRC).toContain("gl_PointSize");
-    expect(SNOW_VERTEX_SHADER_SRC).toContain("nearBlur");
-    expect(SNOW_VERTEX_SHADER_SRC).toContain("vGlint");
-    expect(SNOW_VERTEX_SHADER_SRC).toContain("vTumble");
-    expect(SNOW_FRAGMENT_SHADER_SRC).toContain("dendriticCrystal");
-    expect(SNOW_FRAGMENT_SHADER_SRC).toContain("fluffyFlake");
-    expect(SNOW_FRAGMENT_SHADER_SRC).toContain("starGlint");
-    expect(SNOW_FRAGMENT_SHADER_SRC).toContain("gl_PointCoord");
-
-    const glSource = readFileSync(path.join(rootDir, "src", "rain-glass-gl.ts"), "utf8");
-    expect(glSource).not.toContain("buildWindowSceneTextures");
-    expect(glSource).not.toContain("premultipliedAlpha: false");
-    expect(glSource).toContain("premultipliedAlpha: true");
-    expect(glSource).toContain("webglcontextlost");
-    expect(glSource).toContain("webglcontextrestored");
-    expect(glSource).toContain("resume(): void");
-    expect(glSource).toContain("const sizeChanged = this.canvas.width !== w || this.canvas.height !== h;");
-
-    const snowBuf = buildSnowParticleBuffer(MAX_SNOW_PARTICLES);
-    expect(snowBuf.length).toBe(MAX_SNOW_PARTICLES * 8);
-    // Verify depth stays within [0.06, 1.0] and size bias is skewed toward fine grains
-    let fineCount = 0;
-    for (let i = 0; i < MAX_SNOW_PARTICLES; i++) {
-      const depth = snowBuf[i * 8 + 2]!;
-      const sizeBias = snowBuf[i * 8 + 3]!;
-      expect(depth).toBeGreaterThanOrEqual(0.06);
-      expect(depth).toBeLessThanOrEqual(1.0001);
-      if (sizeBias < 0.35) fineCount++;
-    }
-    expect(fineCount).toBeGreaterThan(MAX_SNOW_PARTICLES * 0.50);
-  });
-
+describe("Optical scan contracts", () => {
   it("drives optical scan beam to strictly zero when reveal reaches 1 and respects reduced motion", () => {
     const mid = computeScanPose(0.5);
     expect(mid.beam).toBeGreaterThan(0.8);
@@ -161,10 +112,15 @@ describe("EdgeEver Plugin API v2 manifest & pure achromatic glass styles contrac
 
     const keys = manifest.settings.fields.map((f: { key: string }) => f.key);
     expect(keys).not.toContain("backdrop_scene");
-    expect(keys).toContain("weather_mode");
-    expect(keys).toContain("rain_intensity");
-    expect(keys).toContain("window_fog");
+    expect(keys).toContain("rain_effect");
+    expect(keys).not.toContain("weather_mode");
+    expect(keys).not.toContain("rain_intensity");
+    expect(keys).not.toContain("window_fog");
     expect(keys).not.toContain("glass_clarity");
+
+    const rainField = manifest.settings.fields.find((f: { key: string }) => f.key === "rain_effect");
+    expect(rainField.type).toBe("boolean");
+    expect(rainField.default).toBe(true);
     expect(keys).not.toContain("desktop_window_material");
     expect(keys).toContain("glass_opacity");
     expect(keys).toContain("desktop_material_mode");
@@ -173,7 +129,7 @@ describe("EdgeEver Plugin API v2 manifest & pure achromatic glass styles contrac
     expect(opacityField.type).toBe("number");
     expect(opacityField.min).toBe(0);
     expect(opacityField.max).toBe(85);
-    expect(opacityField.default).toBe(24);
+    expect(opacityField.default).toBe(0);
     for (const field of manifest.settings.fields) {
       expect(field.key).toMatch(/^[a-z][a-z0-9._-]*$/);
       expect(field.locales?.["zh-CN"]?.label).toBeTruthy();

@@ -208,7 +208,7 @@ export class EdgeEverGlassEnhancer {
           }
           if (
             target.closest(
-              "#edgeever-liquid-glass-scan, #edgeever-liquid-glass-raindrop-merge, #edgeever-liquid-glass-rain-window, #edgeever-liquid-glass-custom-bg",
+              "#edgeever-liquid-glass-scan, #edgeever-liquid-glass-codrops-rain, #edgeever-liquid-glass-custom-bg",
             )
           ) {
             return false;
@@ -274,11 +274,8 @@ export class EdgeEverGlassEnhancer {
     setAttr("data-ee-lg-active", "true");
     setAttr("data-ee-lg-mode", this.settings.surfaceMode);
     setAttr("data-ee-lg-engine", engine);
-    setAttr("data-ee-lg-weather", this.settings.weatherMode);
     setAttr("data-ee-lg-clarity", this.settings.glassClarity);
     setAttr("data-ee-lg-opacity", String(clamp(Math.round(this.settings.glassOpacity), 0, 85)));
-    setAttr("data-ee-lg-rain", this.settings.rainIntensity);
-    setAttr("data-ee-lg-fog", this.settings.windowFog);
     setAttr("data-ee-lg-strength", this.settings.refractionStrength);
     setAttr("data-ee-lg-appearance", this.settings.appearanceMode);
     setAttr("data-ee-lg-palette", this.settings.materialPalette);
@@ -475,11 +472,8 @@ export class EdgeEverGlassEnhancer {
       "data-ee-lg-active",
       "data-ee-lg-mode",
       "data-ee-lg-engine",
-      "data-ee-lg-weather",
       "data-ee-lg-clarity",
       "data-ee-lg-opacity",
-      "data-ee-lg-rain",
-      "data-ee-lg-fog",
       "data-ee-lg-strength",
       "data-ee-lg-reduced-motion",
       "data-ee-lg-reduced-transparency",

@@ -1,8 +1,7 @@
 /**
- * EdgeEver Liquid Glass Appearance Plugin v3.7
+ * EdgeEver Liquid Glass Appearance Plugin
  * - Zero fake procedural backdrop: clean neutral surface by default
  * - Dedicated "Import Background Image" window (local upload/drop or image URL)
- * - Transparent WebGL 3D depth-of-field snowfall & real raindrop refraction over user image
  * - Continuous 0% (fully transparent) to 85% glass opacity slider
  */
 
@@ -12,12 +11,11 @@ import {
   loadCustomBackground,
   saveCustomBackground,
 } from "./background-manager";
+import { CodropsRainEffect } from "./codrops-rain";
 import { EdgeEverGlassEnhancer } from "./enhancer";
 import { readEnvironmentState, watchEnvironment, type EnvironmentState } from "./env";
 import { mountOpticalInspector } from "./inspector";
 import { clamp } from "./optics";
-import { RainWindowGL } from "./rain-glass-gl";
-import { RaindropMergeEngine } from "./raindrop-merge-engine";
 import { ReadingEnhancer } from "./reading-enhancer";
 import { OpticalScanController } from "./scan-effect";
 import {
@@ -34,12 +32,9 @@ import {
   type MaterialPalette,
   type MemoListStyle,
   type PluginContext,
-  type RainIntensity,
   type ReadingWidth,
   type RefractionStrength,
   type SurfaceMode,
-  type WeatherMode,
-  type WindowFog,
 } from "./types";
 
 declare const __EE_LG_INLINE_CSS__: string | undefined;
@@ -76,11 +71,9 @@ async function loadSettings(context: PluginContext): Promise<LiquidGlassSettings
   const [
     surfaceMode,
     refractionStrength,
-    weatherMode,
-    rainIntensity,
+    rainEffect,
     glassClarity,
     glassOpacity,
-    windowFog,
     opticalScan,
     desktopWindowMaterial,
     desktopMaterialMode,
@@ -96,11 +89,9 @@ async function loadSettings(context: PluginContext): Promise<LiquidGlassSettings
   ] = await Promise.all([
     context.settings.get("surface_mode").catch(() => null),
     context.settings.get("refraction_strength").catch(() => null),
-    context.settings.get("weather_mode").catch(() => null),
-    context.settings.get("rain_intensity").catch(() => null),
+    context.settings.get("rain_effect").catch(() => null),
     context.settings.get("glass_clarity").catch(() => null),
     context.settings.get("glass_opacity").catch(() => null),
-    context.settings.get("window_fog").catch(() => null),
     context.settings.get("optical_scan").catch(() => null),
     context.settings.get("desktop_window_material").catch(() => null),
     context.settings.get("desktop_material_mode").catch(() => null),
@@ -145,26 +136,9 @@ async function loadSettings(context: PluginContext): Promise<LiquidGlassSettings
       refractionStrength === "pronounced"
         ? (refractionStrength as RefractionStrength)
         : DEFAULT_SETTINGS.refractionStrength,
-    weatherMode:
-      weatherMode === "rain" ||
-      weatherMode === "snow" ||
-      weatherMode === "merge" ||
-      weatherMode === "dry"
-        ? (weatherMode as WeatherMode)
-        : DEFAULT_SETTINGS.weatherMode,
-    rainIntensity:
-      rainIntensity === "off" ||
-      rainIntensity === "light" ||
-      rainIntensity === "medium" ||
-      rainIntensity === "heavy"
-        ? (rainIntensity as RainIntensity)
-        : DEFAULT_SETTINGS.rainIntensity,
+    rainEffect: typeof rainEffect === "boolean" ? rainEffect : DEFAULT_SETTINGS.rainEffect,
     glassClarity: resolvedClarity,
     glassOpacity: resolvedOpacity,
-    windowFog:
-      windowFog === "low" || windowFog === "medium" || windowFog === "high"
-        ? (windowFog as WindowFog)
-        : DEFAULT_SETTINGS.windowFog,
     opticalScan: typeof opticalScan === "boolean" ? opticalScan : DEFAULT_SETTINGS.opticalScan,
     desktopWindowMaterial: resolvedMaterialMode !== "none",
     desktopMaterialMode: resolvedMaterialMode,
@@ -226,28 +200,11 @@ const plugin: EdgeEverPlugin = {
     bgLayer.start();
 
     const scanCtrl = new OpticalScanController(document, settings.opticalScan, env.reducedMotion);
-    const glWeatherMode = settings.weatherMode === "merge" ? "dry" : settings.weatherMode;
-    const rainWindow = new RainWindowGL(
-      document,
-      glWeatherMode,
-      settings.rainIntensity,
-      settings.windowFog,
-      env.reducedMotion,
-    );
-    rainWindow.start();
-    rainWindow.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
-
-    const mergeEngine = new RaindropMergeEngine(
-      document,
-      settings.weatherMode === "merge",
-      settings.rainIntensity,
-      settings.windowFog,
-      env.reducedMotion,
-    );
-    if (settings.weatherMode === "merge") {
-      mergeEngine.start();
-      mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+    const rainEffectCtrl = new CodropsRainEffect(document, settings.rainEffect, env.reducedMotion);
+    if (settings.rainEffect) {
+      rainEffectCtrl.start();
     }
+    rainEffectCtrl.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
 
     const enhancer = new EdgeEverGlassEnhancer(document, settings, env, (overlayEl) => {
       if (settings.opticalScan) scanCtrl.triggerOnElement(overlayEl);
@@ -309,21 +266,8 @@ const plugin: EdgeEverPlugin = {
 
     const applyAll = () => {
       bgLayer.update(customBg);
-      const isMerge = settings.weatherMode === "merge";
-      rainWindow.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
-      rainWindow.update(
-        isMerge ? "dry" : settings.weatherMode,
-        settings.rainIntensity,
-        settings.windowFog,
-        env.reducedMotion,
-      );
-      if (isMerge) {
-        mergeEngine.start();
-        mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
-        mergeEngine.update(true, settings.rainIntensity, settings.windowFog, env.reducedMotion);
-      } else {
-        mergeEngine.dispose();
-      }
+      rainEffectCtrl.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+      rainEffectCtrl.update(settings.rainEffect, env.reducedMotion);
       enhancer.update(settings, env);
       readingEnhancer.update(settings.floatingOutline, settings.readingProgress);
       scanCtrl.update(settings.opticalScan, env.reducedMotion);
@@ -334,10 +278,7 @@ const plugin: EdgeEverPlugin = {
     const applyBackground = (next: CustomBackgroundConfig) => {
       customBg = next;
       bgLayer.update(customBg);
-      rainWindow.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
-      if (settings.weatherMode === "merge") {
-        mergeEngine.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
-      }
+      rainEffectCtrl.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
       notifyUi();
     };
 
@@ -348,11 +289,9 @@ const plugin: EdgeEverPlugin = {
       const mapping: Array<[keyof LiquidGlassSettings, string]> = [
         ["surfaceMode", "surface_mode"],
         ["refractionStrength", "refraction_strength"],
-        ["weatherMode", "weather_mode"],
-        ["rainIntensity", "rain_intensity"],
+        ["rainEffect", "rain_effect"],
         ["glassClarity", "glass_clarity"],
         ["glassOpacity", "glass_opacity"],
-        ["windowFog", "window_fog"],
         ["opticalScan", "optical_scan"],
         ["desktopWindowMaterial", "desktop_window_material"],
         ["desktopMaterialMode", "desktop_material_mode"],
@@ -403,7 +342,7 @@ const plugin: EdgeEverPlugin = {
             internalSettingWrites = Math.max(0, internalSettingWrites - 1);
           }
         } else if (key !== "glass_opacity") {
-          // Never lose current transparency when switching weather/fog/refraction/other settings
+          // Never lose current transparency when switching refraction or other settings
           next.glassOpacity = prevOpacity;
         }
         if (seq !== settingsLoadSeq) return;
@@ -422,10 +361,7 @@ const plugin: EdgeEverPlugin = {
       try {
         bgLayer.reassert();
         enhancer.reassert();
-        rainWindow.resume();
-        if (settings.weatherMode === "merge") {
-          mergeEngine.resume();
-        }
+        rainEffectCtrl.resume();
         if (forceDesktopMaterial) {
           const html = document.documentElement;
           const shouldHaveNativeTransparent =
@@ -513,7 +449,7 @@ const plugin: EdgeEverPlugin = {
 
     const disposePanel = context.ui.panels.register({
       id: INSPECTOR_PANEL_ID,
-      title: "液态玻璃 · 雨雪窗光学工坊",
+      title: "液态玻璃 · 光学工坊",
       purpose: "preview",
       presentation: "dialog",
       mount(container) {
@@ -555,24 +491,17 @@ const plugin: EdgeEverPlugin = {
 
     const disposeInspectorCmd = context.commands.register({
       id: "open-optical-inspector",
-      title: "打开雨雪窗光学工坊",
+      title: "打开液态玻璃光学工坊",
       run: () => context.ui.panels.open(INSPECTOR_PANEL_ID),
     });
 
-    const disposeToggleWeatherCmd = context.commands.register({
-      id: "cycle-weather-mode",
-      title: "切换玻璃天气模式",
+    const disposeToggleRainCmd = context.commands.register({
+      id: "toggle-rain-effect",
+      title: "开/关玻璃雨滴特效",
       run: async () => {
-        const order: WeatherMode[] = ["snow", "rain", "merge", "dry"];
-        const next = order[(order.indexOf(settings.weatherMode) + 1) % order.length]!;
-        await patchSettings({ weatherMode: next });
-        const labels: Record<WeatherMode, string> = {
-          snow: "已切换为 3D 景深雪景模式",
-          rain: "已切换为真实雨窗模式（WebGL）",
-          merge: "已切换为水珠融合模式（rainyday 风格）",
-          dry: "已切换为干燥清透玻璃模式",
-        };
-        context.ui.showNotice(labels[next]);
+        const next = !settings.rainEffect;
+        await patchSettings({ rainEffect: next });
+        context.ui.showNotice(next ? "已开启玻璃雨滴特效" : "已关闭玻璃雨滴特效");
       },
     });
 
@@ -609,12 +538,11 @@ const plugin: EdgeEverPlugin = {
       disposePanel();
       disposeBgCmd();
       disposeInspectorCmd();
-      disposeToggleWeatherCmd();
+      disposeToggleRainCmd();
       scanCtrl.dispose();
       readingEnhancer.dispose();
       enhancer.dispose();
-      rainWindow.dispose();
-      mergeEngine.dispose();
+      rainEffectCtrl.dispose();
       bgLayer.dispose();
       fallbackStyleEl?.remove();
       if (desktopMaterialApplied && desktopMaterialApplied !== "none" && context.ui.window) {

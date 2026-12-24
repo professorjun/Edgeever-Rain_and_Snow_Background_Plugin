@@ -17,9 +17,9 @@ and stored PNG encoding from:
 Design Specification Reference:
 - StyleKit Liquid Glass: https://www.stylekit.top/api/design/liquid-glass/design.md?locale=zh
 
-Raindrop Merge Engine (`src/raindrop-merge-engine.ts`):
-- Original MIT-licensed HTML5 Canvas 2D implementation. Zero external dependencies, zero GPL code.
-
-Adaptive Backdrop Luminance & Glass Edge Physics (`src/backdrop-adapt.ts`, `src/styles.css`):
+Glass Edge Physics (`src/styles.css`):
 - Adapted from **bilalgursen/liquid-glass** (MIT License): https://github.com/bilalgursen/liquid-glass
-- Adaptive sampling algorithm originally from **unzoid/liquid-glass** (MIT License): https://github.com/unzoid/liquid-glass
+
+WebGL Rain & Water Drop Effect (`src/codrops-rain.ts`):
+- Adapted from **codrops/RainEffect** by Lucas Bebber (Codrops, 2015): https://github.com/codrops/RainEffect
+- License: Free to integrate and build upon in personal or commercial projects (https://tympanus.net/codrops/licensing/).
