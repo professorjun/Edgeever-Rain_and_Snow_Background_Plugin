@@ -5,11 +5,11 @@
   "version": "3.8.0",
   "apiVersion": "2",
   "settingsUi": "host",
-  "description": "Clean colorless Liquid Glass for EdgeEver with custom background image import window, Codrops RainEffect WebGL raindrops, and 0%-85% continuous glass opacity.",
+  "description": "Clean colorless Liquid Glass for EdgeEver with custom background image import window, Codrops RainEffect raindrops, Three.js cinematic bokeh snow, and 0%-85% continuous glass opacity.",
   "locales": {
     "zh-CN": {
-      "name": "液态玻璃 · 自定义背景与雨窗（Liquid Glass）",
-      "description": "纯净无色液态玻璃与自定义背景图片，内置 Codrops RainEffect 风格 WebGL 雨滴折射与 0% 全透明滑条。"
+      "name": "液态玻璃 · 自定义背景与雨雪（Liquid Glass）",
+      "description": "纯净无色液态玻璃与自定义背景图片，支持一键切换 Codrops 玻璃雨滴或 Three.js 柔和失焦飘雪，配 0%–85% 玻璃透明度滑条。"
     }
   },
   "author": "LWY",
@@ -19,15 +19,25 @@
   "settings": {
     "fields": [
       {
-        "key": "rain_effect",
-        "type": "boolean",
-        "label": "Glass raindrop effect",
-        "description": "Enable Codrops RainEffect WebGL raindrops with real refraction, condensation trails, and subtle 3D parallax.",
-        "default": true,
+        "key": "atmosphere_effect",
+        "type": "select",
+        "label": "Window atmosphere effect",
+        "description": "Mutually exclusive toggle between Off, Codrops RainEffect glass raindrops, or Three.js cinematic soft bokeh snowfall.",
+        "default": "off",
+        "options": [
+          { "value": "off", "label": "Off (Pure glass)" },
+          { "value": "rain", "label": "Glass Raindrops (Codrops RainEffect)" },
+          { "value": "snow", "label": "Soft Bokeh Snow (Three.js)" }
+        ],
         "locales": {
           "zh-CN": {
-            "label": "玻璃雨滴特效",
-            "description": "开启基于 Codrops RainEffect 的 WebGL 真实雨滴折射、表面张力融合与微距视差特效。"
+            "label": "窗景氛围特效",
+            "description": "三选一互斥切换：关闭（纯净玻璃）、Codrops 真实玻璃雨滴或 Three.js 电影级柔和失焦飘雪（无挡位，默认最佳效果）。",
+            "options": {
+              "off": "关闭（纯净玻璃）",
+              "rain": "玻璃雨滴（Codrops）",
+              "snow": "柔和飘雪（Three.js）"
+            }
           }
         }
       },

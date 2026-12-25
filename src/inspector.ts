@@ -9,6 +9,7 @@ import type { EdgeEverGlassEnhancer } from "./enhancer";
 import { clamp } from "./optics";
 import {
   CLARITY_OPACITY_PRESETS,
+  type AtmosphereEffect,
   type CustomBackgroundConfig,
   type GlassClarity,
   type LiquidGlassSettings,
@@ -35,6 +36,12 @@ const TABS = [
   { id: "search", label: "检索" },
   { id: "graph", label: "导图" },
   { id: "glass", label: "玻璃" },
+];
+
+const ATMOSPHERE_OPTIONS: Array<{ value: AtmosphereEffect; label: string }> = [
+  { value: "off", label: "关闭" },
+  { value: "rain", label: "玻璃雨滴" },
+  { value: "snow", label: "柔和飘雪" },
 ];
 
 const CLARITY_OPTIONS: Array<{ value: GlassClarity; label: string }> = [
@@ -72,10 +79,12 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
       <div data-studio-pane="appearance">
       <div class="ee-lg-inspector__toolbar">
         <div class="ee-lg-control-row">
-          <span class="ee-lg-control-label">玻璃雨滴</span>
-          <div class="ee-lg-seg" role="group" aria-label="玻璃雨滴特效开关">
-            <button type="button" class="ee-lg-seg__btn" data-rain-toggle="on">开启</button>
-            <button type="button" class="ee-lg-seg__btn" data-rain-toggle="off">关闭</button>
+          <span class="ee-lg-control-label">窗景特效</span>
+          <div class="ee-lg-seg" role="group" aria-label="窗景氛围特效三选一">
+            ${ATMOSPHERE_OPTIONS.map(
+              (o) =>
+                `<button type="button" class="ee-lg-seg__btn" data-atmosphere-pick="${o.value}">${o.label}</button>`,
+            ).join("")}
           </div>
           <span class="ee-lg-control-label">自定义背景</span>
           <button type="button" class="ee-lg-btn-solid" data-action="open-bg-window">
@@ -206,8 +215,15 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
     previewMode = current.surfaceMode;
     const bg = deps.getBackground();
 
+    const effectTag =
+      current.atmosphereEffect === "rain"
+        ? "玻璃雨滴"
+        : current.atmosphereEffect === "snow"
+          ? "柔和飘雪"
+          : "纯净玻璃";
+
     badgesEl.innerHTML = `
-      <span class="ee-lg-badge">${current.rainEffect ? "玻璃雨滴" : "纯净玻璃"}</span>
+      <span class="ee-lg-badge">${effectTag}</span>
       <span class="ee-lg-badge">透明度：${current.glassOpacity}%</span>
     `;
 
@@ -216,9 +232,11 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
       el.setAttribute("data-ee-lg-override-mode", previewMode);
     }
 
-    container.querySelectorAll<HTMLButtonElement>("[data-rain-toggle]").forEach((btn) => {
-      const wantOn = btn.dataset.rainToggle === "on";
-      btn.setAttribute("aria-pressed", String(wantOn === current.rainEffect));
+    container.querySelectorAll<HTMLButtonElement>("[data-atmosphere-pick]").forEach((btn) => {
+      btn.setAttribute(
+        "aria-pressed",
+        String(btn.dataset.atmospherePick === current.atmosphereEffect),
+      );
     });
 
     bgStatusEl.textContent = bg.src
@@ -330,9 +348,10 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
     const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("button");
     if (!btn) return;
 
-    if (btn.dataset.rainToggle) {
-      const enabled = btn.dataset.rainToggle === "on";
-      void deps.onPatchSettings({ rainEffect: enabled }).then(() => renderState());
+    if (btn.dataset.atmospherePick) {
+      void deps
+        .onPatchSettings({ atmosphereEffect: btn.dataset.atmospherePick as AtmosphereEffect })
+        .then(() => renderState());
       return;
     }
 

@@ -18,11 +18,13 @@ import { mountOpticalInspector } from "./inspector";
 import { clamp } from "./optics";
 import { ReadingEnhancer } from "./reading-enhancer";
 import { OpticalScanController } from "./scan-effect";
+import { ThreeBokehSnowEffect } from "./three-snow";
 import {
   CLARITY_OPACITY_PRESETS,
   DEFAULT_SETTINGS,
   parseGlassOpacity,
   type AppearanceMode,
+  type AtmosphereEffect,
   type CustomBackgroundConfig,
   type DesktopMaterialMode,
   type EdgeEverPlugin,
@@ -71,7 +73,7 @@ async function loadSettings(context: PluginContext): Promise<LiquidGlassSettings
   const [
     surfaceMode,
     refractionStrength,
-    rainEffect,
+    atmosphereEffect,
     glassClarity,
     glassOpacity,
     opticalScan,
@@ -89,7 +91,7 @@ async function loadSettings(context: PluginContext): Promise<LiquidGlassSettings
   ] = await Promise.all([
     context.settings.get("surface_mode").catch(() => null),
     context.settings.get("refraction_strength").catch(() => null),
-    context.settings.get("rain_effect").catch(() => null),
+    context.settings.get("atmosphere_effect").catch(() => null),
     context.settings.get("glass_clarity").catch(() => null),
     context.settings.get("glass_opacity").catch(() => null),
     context.settings.get("optical_scan").catch(() => null),
@@ -136,7 +138,10 @@ async function loadSettings(context: PluginContext): Promise<LiquidGlassSettings
       refractionStrength === "pronounced"
         ? (refractionStrength as RefractionStrength)
         : DEFAULT_SETTINGS.refractionStrength,
-    rainEffect: typeof rainEffect === "boolean" ? rainEffect : DEFAULT_SETTINGS.rainEffect,
+    atmosphereEffect:
+      atmosphereEffect === "off" || atmosphereEffect === "rain" || atmosphereEffect === "snow"
+        ? (atmosphereEffect as AtmosphereEffect)
+        : DEFAULT_SETTINGS.atmosphereEffect,
     glassClarity: resolvedClarity,
     glassOpacity: resolvedOpacity,
     opticalScan: typeof opticalScan === "boolean" ? opticalScan : DEFAULT_SETTINGS.opticalScan,
@@ -200,11 +205,23 @@ const plugin: EdgeEverPlugin = {
     bgLayer.start();
 
     const scanCtrl = new OpticalScanController(document, settings.opticalScan, env.reducedMotion);
-    const rainEffectCtrl = new CodropsRainEffect(document, settings.rainEffect, env.reducedMotion);
-    if (settings.rainEffect) {
+    const rainEffectCtrl = new CodropsRainEffect(
+      document,
+      settings.atmosphereEffect === "rain",
+      env.reducedMotion,
+    );
+    const snowEffectCtrl = new ThreeBokehSnowEffect(
+      document,
+      settings.atmosphereEffect === "snow",
+      env.reducedMotion,
+    );
+    if (settings.atmosphereEffect === "rain") {
       rainEffectCtrl.start();
+    } else if (settings.atmosphereEffect === "snow") {
+      snowEffectCtrl.start();
     }
     rainEffectCtrl.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+    snowEffectCtrl.setBackgroundImage(customBg.src, customBg.dim);
 
     const enhancer = new EdgeEverGlassEnhancer(document, settings, env, (overlayEl) => {
       if (settings.opticalScan) scanCtrl.triggerOnElement(overlayEl);
@@ -266,9 +283,21 @@ const plugin: EdgeEverPlugin = {
 
     const applyAll = () => {
       bgLayer.update(customBg);
-      rainEffectCtrl.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
-      rainEffectCtrl.update(settings.rainEffect, env.reducedMotion);
       enhancer.update(settings, env);
+      rainEffectCtrl.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+      snowEffectCtrl.setBackgroundImage(customBg.src, customBg.dim);
+      // Dispose inactive engine before activating the selected one to avoid concurrent WebGL contexts
+      if (settings.atmosphereEffect !== "rain") {
+        rainEffectCtrl.update(false, env.reducedMotion);
+      }
+      if (settings.atmosphereEffect !== "snow") {
+        snowEffectCtrl.update(false, env.reducedMotion);
+      }
+      if (settings.atmosphereEffect === "rain") {
+        rainEffectCtrl.update(true, env.reducedMotion);
+      } else if (settings.atmosphereEffect === "snow") {
+        snowEffectCtrl.update(true, env.reducedMotion);
+      }
       readingEnhancer.update(settings.floatingOutline, settings.readingProgress);
       scanCtrl.update(settings.opticalScan, env.reducedMotion);
       notifyUi();
@@ -279,6 +308,7 @@ const plugin: EdgeEverPlugin = {
       customBg = next;
       bgLayer.update(customBg);
       rainEffectCtrl.setBackgroundImage(customBg.src, customBg.fit, customBg.dim);
+      snowEffectCtrl.setBackgroundImage(customBg.src, customBg.dim);
       notifyUi();
     };
 
@@ -289,7 +319,7 @@ const plugin: EdgeEverPlugin = {
       const mapping: Array<[keyof LiquidGlassSettings, string]> = [
         ["surfaceMode", "surface_mode"],
         ["refractionStrength", "refraction_strength"],
-        ["rainEffect", "rain_effect"],
+        ["atmosphereEffect", "atmosphere_effect"],
         ["glassClarity", "glass_clarity"],
         ["glassOpacity", "glass_opacity"],
         ["opticalScan", "optical_scan"],
@@ -361,7 +391,11 @@ const plugin: EdgeEverPlugin = {
       try {
         bgLayer.reassert();
         enhancer.reassert();
-        rainEffectCtrl.resume();
+        if (settings.atmosphereEffect === "rain") {
+          rainEffectCtrl.resume();
+        } else if (settings.atmosphereEffect === "snow") {
+          snowEffectCtrl.resume();
+        }
         if (forceDesktopMaterial) {
           const html = document.documentElement;
           const shouldHaveNativeTransparent =
@@ -495,13 +529,19 @@ const plugin: EdgeEverPlugin = {
       run: () => context.ui.panels.open(INSPECTOR_PANEL_ID),
     });
 
-    const disposeToggleRainCmd = context.commands.register({
-      id: "toggle-rain-effect",
-      title: "开/关玻璃雨滴特效",
+    const disposeCycleAtmosphereCmd = context.commands.register({
+      id: "cycle-atmosphere-effect",
+      title: "切换窗景氛围特效（关闭 / 玻璃雨滴 / 柔和飘雪）",
       run: async () => {
-        const next = !settings.rainEffect;
-        await patchSettings({ rainEffect: next });
-        context.ui.showNotice(next ? "已开启玻璃雨滴特效" : "已关闭玻璃雨滴特效");
+        const order: AtmosphereEffect[] = ["off", "rain", "snow"];
+        const next = order[(order.indexOf(settings.atmosphereEffect) + 1) % order.length]!;
+        await patchSettings({ atmosphereEffect: next });
+        const labels: Record<AtmosphereEffect, string> = {
+          off: "已关闭窗景氛围特效（纯净玻璃）",
+          rain: "已切换为玻璃雨滴特效（Codrops）",
+          snow: "已切换为柔和飘雪特效（Three.js）",
+        };
+        context.ui.showNotice(labels[next]);
       },
     });
 
@@ -538,11 +578,12 @@ const plugin: EdgeEverPlugin = {
       disposePanel();
       disposeBgCmd();
       disposeInspectorCmd();
-      disposeToggleRainCmd();
+      disposeCycleAtmosphereCmd();
       scanCtrl.dispose();
       readingEnhancer.dispose();
       enhancer.dispose();
       rainEffectCtrl.dispose();
+      snowEffectCtrl.dispose();
       bgLayer.dispose();
       fallbackStyleEl?.remove();
       if (desktopMaterialApplied && desktopMaterialApplied !== "none" && context.ui.window) {

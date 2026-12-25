@@ -112,15 +112,23 @@ describe("EdgeEver Plugin API v2 manifest & pure achromatic glass styles contrac
 
     const keys = manifest.settings.fields.map((f: { key: string }) => f.key);
     expect(keys).not.toContain("backdrop_scene");
-    expect(keys).toContain("rain_effect");
+    expect(keys).toContain("atmosphere_effect");
+    expect(keys).not.toContain("rain_effect");
     expect(keys).not.toContain("weather_mode");
     expect(keys).not.toContain("rain_intensity");
     expect(keys).not.toContain("window_fog");
     expect(keys).not.toContain("glass_clarity");
 
-    const rainField = manifest.settings.fields.find((f: { key: string }) => f.key === "rain_effect");
-    expect(rainField.type).toBe("boolean");
-    expect(rainField.default).toBe(true);
+    const atmosphereField = manifest.settings.fields.find(
+      (f: { key: string }) => f.key === "atmosphere_effect",
+    );
+    expect(atmosphereField.type).toBe("select");
+    expect(atmosphereField.default).toBe("off");
+    expect(atmosphereField.options.map((o: { value: string }) => o.value)).toEqual([
+      "off",
+      "rain",
+      "snow",
+    ]);
     expect(keys).not.toContain("desktop_window_material");
     expect(keys).toContain("glass_opacity");
     expect(keys).toContain("desktop_material_mode");

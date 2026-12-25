@@ -23,3 +23,7 @@ Glass Edge Physics (`src/styles.css`):
 WebGL Rain & Water Drop Effect (`src/codrops-rain.ts`):
 - Adapted from **codrops/RainEffect** by Lucas Bebber (Codrops, 2015): https://github.com/codrops/RainEffect
 - License: Free to integrate and build upon in personal or commercial projects (https://tympanus.net/codrops/licensing/).
+
+3D Soft Bokeh Snowfall (`src/three-snow.ts`):
+- Powered by **Three.js** (MIT License): https://github.com/mrdoob/three.js
+- Copyright © 2010–2026 three.js authors.

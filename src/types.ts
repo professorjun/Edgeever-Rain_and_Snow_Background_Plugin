@@ -1,5 +1,6 @@
 export type SurfaceMode = "clear" | "frosted";
 export type RefractionStrength = "subtle" | "balanced" | "pronounced";
+export type AtmosphereEffect = "off" | "rain" | "snow";
 export type GlassClarity = "ultra-clear" | "crystal" | "balanced";
 export type BackgroundFit = "cover" | "contain";
 export type DesktopMaterialMode = "mica" | "glass" | "none";
@@ -40,7 +41,7 @@ export function parseGlassOpacity(raw: unknown, fallback: number): number {
 export interface LiquidGlassSettings {
   surfaceMode: SurfaceMode;
   refractionStrength: RefractionStrength;
-  rainEffect: boolean;
+  atmosphereEffect: AtmosphereEffect;
   glassClarity: GlassClarity;
   glassOpacity: number;
   opticalScan: boolean;
@@ -60,7 +61,7 @@ export interface LiquidGlassSettings {
 export const DEFAULT_SETTINGS: LiquidGlassSettings = {
   surfaceMode: "clear",
   refractionStrength: "balanced",
-  rainEffect: true,
+  atmosphereEffect: "off",
   glassClarity: "ultra-clear",
   glassOpacity: 0,
   opticalScan: false,
