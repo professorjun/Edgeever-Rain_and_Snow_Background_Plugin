@@ -95,8 +95,17 @@ describe("EdgeEver Plugin API v2 manifest & pure achromatic glass styles contrac
     expect(manifest.apiVersion).toBe("2");
     expect(manifest.settingsUi).toBe("host");
     expect(manifest.entry).toBe("./main.js");
-    expect(manifest.version).toBe("3.8.0");
+    expect(manifest.id).toMatch(/^[a-z0-9]+(?:[._-][a-z0-9]+)+$/);
+    expect(manifest.id.startsWith("org.edgeever.")).toBe(false);
+    expect(manifest.version).toBe("3.9.0");
+    expect(manifest.version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
+    expect(manifest.platforms).toEqual(["web", "desktop"]);
+    expect(manifest.themeApiVersion).toBeUndefined();
+    expect(manifest.modes).toBeUndefined();
     expect(manifest.author).toBe("LWY");
+    expect(manifest.locales["zh-CN"].name.length).toBeGreaterThanOrEqual(1);
+    expect(manifest.locales["zh-CN"].name.length).toBeLessThanOrEqual(200);
+    expect(manifest.locales["zh-CN"].description.length).toBeLessThanOrEqual(2000);
 
     const allowedPermissions = new Set([
       "ui:commands",
@@ -153,6 +162,18 @@ describe("EdgeEver Plugin API v2 manifest & pure achromatic glass styles contrac
     expect(notices).toContain("shuding/liquid-glass");
 
     const css = readFileSync(path.join(rootDir, "src", "styles.css"), "utf8");
+    for (const coreVar of [
+      "--workspace-canvas",
+      "--workspace-sidebar",
+      "--workspace-memo-list",
+      "--workspace-editor",
+      "--workspace-divider",
+      "--workspace-memo-divider",
+      "--workspace-selection",
+      "--workspace-hover",
+    ]) {
+      expect(css).toContain(coreVar);
+    }
     expect(css).toContain("--ee-lg-pane-border");
     expect(css).toContain("--edgeever-diagram-canvas: transparent");
     expect(css).toContain("prefers-reduced-motion: reduce");

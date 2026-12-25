@@ -1,10 +1,10 @@
 {
   "name": "edgeever-liquid-glass",
-  "version": "3.8.0",
+  "version": "3.9.0",
   "author": "LWY",
   "private": true,
   "type": "module",
-  "description": "EdgeEver Liquid Glass appearance plugin with custom background image import, transparent WebGL 3D snowfall, real raindrop refraction, and 0%-85% continuous glass opacity.",
+  "description": "EdgeEver Liquid Glass appearance plugin with custom background image import, Codrops RainEffect raindrops, Three.js soft bokeh snowfall, and 0%-85% continuous glass opacity.",
   "license": "MIT",
   "scripts": {
     "build": "node scripts/build.mjs",

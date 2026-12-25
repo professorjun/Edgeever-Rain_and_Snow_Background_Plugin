@@ -2,7 +2,7 @@
   "type": "plugin",
   "id": "com.stylekit.edgeever.liquid-glass",
   "name": "Liquid Glass Appearance",
-  "version": "3.8.0",
+  "version": "3.9.0",
   "apiVersion": "2",
   "settingsUi": "host",
   "description": "Clean colorless Liquid Glass for EdgeEver with custom background image import window, Codrops RainEffect raindrops, Three.js cinematic bokeh snow, and 0%-85% continuous glass opacity.",

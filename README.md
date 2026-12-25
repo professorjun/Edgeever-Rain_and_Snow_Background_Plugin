@@ -1,4 +1,4 @@
-# EdgeEver 液态玻璃外观插件（v3.8）
+# EdgeEver 液态玻璃外观插件（v3.9）
 
 严格遵循 [EdgeEver 官方插件开发规范](https://github.com/tianma-if/edgeever/blob/main/docs/plugin-development.zh-CN.md) 与 [StyleKit「液态玻璃（liquid-glass）」光学规范](https://www.stylekit.top/api/design/liquid-glass/design.md?locale=zh) 的纯净无色玻璃质感，支持在 EdgeEver 插件市场直接填入 GitHub 链接一键下载运行。
 
