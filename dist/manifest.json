@@ -2,14 +2,14 @@
   "type": "plugin",
   "id": "com.stylekit.edgeever.liquid-glass",
   "name": "Liquid Glass Appearance",
-  "version": "3.9.0",
+  "version": "4.0.0",
   "apiVersion": "2",
   "settingsUi": "host",
-  "description": "Clean colorless Liquid Glass for EdgeEver with custom background image import window, Codrops RainEffect raindrops, Three.js cinematic bokeh snow, and 0%-85% continuous glass opacity.",
+  "description": "Clean colorless Liquid Glass for EdgeEver with custom background import, Codrops raindrops, bokeh snow, stackable pointer trail effects (7-pass Sumi-e Navier-Stokes ink fluid & 2D wave ripples), 5 WebGPU/TSL 3D floating widgets, and 0%-85% glass opacity.",
   "locales": {
     "zh-CN": {
-      "name": "液态玻璃 · 自定义背景与雨雪（Liquid Glass）",
-      "description": "纯净无色液态玻璃与自定义背景图片，支持一键切换 Codrops 玻璃雨滴或 Three.js 柔和失焦飘雪，配 0%–85% 玻璃透明度滑条。"
+      "name": "液态玻璃 · 雨雪水墨流体与 WebGPU 3D（Liquid Glass）",
+      "description": "纯净无色液态玻璃与自定义背景图片，支持玻璃雨滴 / 柔和飘雪窗景氛围、可同时叠加的鼠标指针拖影（7-Pass 极简水墨流体 + 2D 干涉水波）及 5 种 WebGPU/TSL 电影级 3D 悬浮挂件，配 0%–85% 玻璃透明度滑条。"
     }
   },
   "author": "LWY",
@@ -22,21 +22,209 @@
         "key": "atmosphere_effect",
         "type": "select",
         "label": "Window atmosphere effect",
-        "description": "Mutually exclusive toggle between Off, Codrops RainEffect glass raindrops, or Three.js cinematic soft bokeh snowfall.",
+        "description": "Mutually exclusive window backdrop: Off, Codrops raindrops, or cinematic bokeh snow. Can be combined with pointer trail effects.",
         "default": "off",
         "options": [
           { "value": "off", "label": "Off (Pure glass)" },
           { "value": "rain", "label": "Glass Raindrops (Codrops RainEffect)" },
-          { "value": "snow", "label": "Soft Bokeh Snow (Three.js)" }
+          { "value": "snow", "label": "Soft Bokeh Snow (3-Layer WebGL2)" }
         ],
         "locales": {
           "zh-CN": {
-            "label": "窗景氛围特效",
-            "description": "三选一互斥切换：关闭（纯净玻璃）、Codrops 真实玻璃雨滴或 Three.js 电影级柔和失焦飘雪（无挡位，默认最佳效果）。",
+            "label": "窗景氛围特效（三选一互斥）",
+            "description": "单选互斥切换：纯净玻璃、Codrops 玻璃雨滴或柔和失焦飘雪，可与鼠标指针拖影同时开启。",
             "options": {
               "off": "关闭（纯净玻璃）",
               "rain": "玻璃雨滴（Codrops）",
-              "snow": "柔和飘雪（Three.js）"
+              "snow": "柔和飘雪（失焦散景）"
+            }
+          }
+        }
+      },
+      {
+        "key": "pointer_fluid",
+        "type": "boolean",
+        "label": "Pointer trail: Sumi-e Ink Fluid",
+        "description": "Enable 7-pass Navier-Stokes ink fluid following the pointer (can run simultaneously with Wave Ripples and rain/snow).",
+        "default": false,
+        "locales": {
+          "zh-CN": {
+            "label": "鼠标指针拖影：极简水墨流体",
+            "description": "开启跟随鼠标的 7-Pass Navier-Stokes 极简水墨流体拖影，可与干涉水波及雨雪窗景同时开启。"
+          }
+        }
+      },
+      {
+        "key": "pointer_wave",
+        "type": "boolean",
+        "label": "Pointer trail: Wave Ripples",
+        "description": "Enable 2D wave equation interference ripples following the pointer (can run simultaneously with Sumi-e Ink Fluid and rain/snow).",
+        "default": false,
+        "locales": {
+          "zh-CN": {
+            "label": "鼠标指针拖影：真实干涉水波",
+            "description": "开启跟随鼠标的 2D 波动方程干涉水波拖影，可与极简水墨流体及雨雪窗景同时开启。"
+          }
+        }
+      },
+      {
+        "key": "fluid_palette",
+        "type": "select",
+        "label": "Fluid ink palette",
+        "description": "Color palette when Sumi-e Ink Fluid is active (defaults to minimalist Sumi-e ink).",
+        "default": "ink",
+        "options": [
+          { "value": "ink", "label": "Minimalist Sumi-e Ink (Default)" },
+          { "value": "aurora", "label": "Aurora Cyan" },
+          { "value": "gold", "label": "Silk Gold" },
+          { "value": "prism", "label": "Prism Dispersion" }
+        ],
+        "locales": {
+          "zh-CN": {
+            "label": "流体配色主题",
+            "description": "开启水墨流体时的配色（默认松烟宣墨，深色模式自动切月白银墨）。",
+            "options": {
+              "ink": "极简水墨（默认推荐）",
+              "aurora": "极光青蓝",
+              "gold": "暗金丝绸",
+              "prism": "霓虹色散"
+            }
+          }
+        }
+      },
+      {
+        "key": "physics_opacity",
+        "type": "number",
+        "label": "Pointer trail opacity (%)",
+        "description": "Adjusts visibility of pointer trail effects (Sumi-e Ink Fluid & Wave Ripples, 10%-100%).",
+        "default": 78,
+        "min": 10,
+        "max": 100,
+        "step": 2,
+        "locales": {
+          "zh-CN": {
+            "label": "鼠标指针拖影不透明度（%）",
+            "description": "调节水墨流体与干涉水波指针拖影层的可见度。"
+          }
+        }
+      },
+      {
+        "key": "physics_intensity",
+        "type": "select",
+        "label": "Pointer trail intensity",
+        "description": "Controls fluid vorticity, splat force, and wave specular sheen.",
+        "default": "balanced",
+        "options": [
+          { "value": "subtle", "label": "Subtle" },
+          { "value": "balanced", "label": "Balanced (Recommended)" },
+          { "value": "vivid", "label": "Vivid" }
+        ],
+        "locales": {
+          "zh-CN": {
+            "label": "鼠标指针拖影强度",
+            "description": "调节流体涡量强度、泼墨力度与水波高光幅度。",
+            "options": {
+              "subtle": "轻柔克制",
+              "balanced": "均衡（推荐）",
+              "vivid": "浓郁鲜明"
+            }
+          }
+        }
+      },
+      {
+        "key": "object_widget_effect",
+        "type": "select",
+        "label": "WebGPU/TSL 3D corner widget",
+        "description": "Pin one of 5 cinematic WebGPU/TSL 3D renderers as a draggable corner widget.",
+        "default": "off",
+        "options": [
+          { "value": "off", "label": "Off" },
+          { "value": "compute-particles", "label": "Compute Particles (14k GPU + Bloom)" },
+          { "value": "dispersion-glass", "label": "Dispersion Glass (HDR + CA + Bloom)" },
+          { "value": "liquid-chrome", "label": "Liquid Chrome (TSL MaterialX + Bloom)" },
+          { "value": "shape-ascii", "label": "Shape-Match ASCII (6D GPU TSL)" },
+          { "value": "ink-blueprint", "label": "Ink & Blueprint (MRT Normal Sobel)" }
+        ],
+        "locales": {
+          "zh-CN": {
+            "label": "WebGPU/TSL 3D 悬浮挂件",
+            "description": "在工作区角落钉住一个可拖拽旋转的电影级 WebGPU/TSL 3D 挂件（自动回退 WebGL2）。",
+            "options": {
+              "off": "关闭",
+              "compute-particles": "GPU 粒子雕塑（Compute + Bloom）",
+              "dispersion-glass": "色散水晶玻璃（HDR + CA + Bloom）",
+              "liquid-chrome": "TSL 液态铬金（MaterialX + Bloom）",
+              "shape-ascii": "6D 形状匹配 ASCII（Alex Harri）",
+              "ink-blueprint": "MRT 法线版画 / 蓝图 / 等高线"
+            }
+          }
+        }
+      },
+      {
+        "key": "ink_blueprint_style",
+        "type": "select",
+        "label": "Ink & Blueprint mode",
+        "description": "Sub-style for the MRT Normal Sobel 3D renderer.",
+        "default": "ink",
+        "options": [
+          { "value": "ink", "label": "Engraved Ink Cross-Hatch" },
+          { "value": "blueprint", "label": "Architectural Blueprint" },
+          { "value": "topo", "label": "Topographic Contours" }
+        ],
+        "locales": {
+          "zh-CN": {
+            "label": "版画 / 蓝图子风格",
+            "description": "切换 MRT 法线 Sobel 3D 渲染器的画面风格。",
+            "options": {
+              "ink": "手绘版画墨线",
+              "blueprint": "建筑蓝图消隐",
+              "topo": "测绘等高线"
+            }
+          }
+        }
+      },
+      {
+        "key": "object_widget_preset",
+        "type": "select",
+        "label": "3D widget built-in artwork",
+        "description": "Built-in SVG emblem used when no custom SVG, image, or GLB asset is uploaded.",
+        "default": "prism",
+        "options": [
+          { "value": "prism", "label": "Crystal Prism" },
+          { "value": "starburst", "label": "Eight-Point Star" },
+          { "value": "rings", "label": "Orbital Rings" }
+        ],
+        "locales": {
+          "zh-CN": {
+            "label": "3D 挂件内置图形",
+            "description": "未上传自定义图片 / SVG / GLB 模型时使用的内置矢量图形。",
+            "options": {
+              "prism": "多面晶体徽章（Prism）",
+              "starburst": "八芒星耀（Starburst）",
+              "rings": "星环几何（Rings）"
+            }
+          }
+        }
+      },
+      {
+        "key": "object_widget_size",
+        "type": "select",
+        "label": "3D widget size",
+        "description": "Size of the floating WebGPU 3D corner widget.",
+        "default": "md",
+        "options": [
+          { "value": "sm", "label": "Compact (160px)" },
+          { "value": "md", "label": "Medium (220px)" },
+          { "value": "lg", "label": "Large (300px)" }
+        ],
+        "locales": {
+          "zh-CN": {
+            "label": "3D 挂件尺寸",
+            "description": "控制工作区角落 3D 挂件窗口大小。",
+            "options": {
+              "sm": "小巧（160px）",
+              "md": "标准（220px）",
+              "lg": "大尺寸（300px）"
             }
           }
         }

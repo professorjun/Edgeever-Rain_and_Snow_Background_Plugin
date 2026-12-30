@@ -17,7 +17,8 @@ and stored PNG encoding from:
 Design Specification Reference:
 - StyleKit Liquid Glass: https://www.stylekit.top/api/design/liquid-glass/design.md?locale=zh
 
-Glass Edge Physics (`src/styles.css`):
+Glass Edge Physics & Liquid Glass Aesthetics (`src/optics.ts`, `src/styles.css`):
+- Liquid glass material reference inspired by **shulya-tech/liquid-glass** (MIT License): https://github.com/shulya-tech/liquid-glass
 - Adapted from **bilalgursen/liquid-glass** (MIT License): https://github.com/bilalgursen/liquid-glass
 
 WebGL Rain & Water Drop Effect (`src/codrops-rain.ts`):

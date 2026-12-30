@@ -1,6 +1,18 @@
 export type SurfaceMode = "clear" | "frosted";
 export type RefractionStrength = "subtle" | "balanced" | "pronounced";
 export type AtmosphereEffect = "off" | "rain" | "snow";
+export type FluidPalette = "ink" | "aurora" | "gold" | "prism";
+export type OverlayIntensity = "subtle" | "balanced" | "vivid";
+export type ObjectEffectId =
+  | "compute-particles"
+  | "dispersion-glass"
+  | "liquid-chrome"
+  | "shape-ascii"
+  | "ink-blueprint";
+export type ObjectWidgetEffect = "off" | ObjectEffectId;
+export type ObjectPresetKey = "prism" | "starburst" | "rings";
+export type ObjectWidgetSize = "sm" | "md" | "lg";
+export type InkBlueprintStyle = "ink" | "blueprint" | "topo";
 export type GlassClarity = "ultra-clear" | "crystal" | "balanced";
 export type BackgroundFit = "cover" | "contain";
 export type DesktopMaterialMode = "mica" | "glass" | "none";
@@ -15,6 +27,20 @@ export interface CustomBackgroundConfig {
   fit: BackgroundFit;
   dim: number;
   fileName: string | null;
+}
+
+export interface CustomObjectAsset {
+  src: string;
+  fileName: string;
+  isObjectUrl: boolean;
+}
+
+export interface MountedEffectHandle {
+  resize?: () => void;
+  destroy: () => void;
+  triggerAction?: (x?: number, y?: number) => void;
+  updateOptions?: (patch: { palette?: FluidPalette; intensity?: OverlayIntensity; isDark?: boolean }) => void;
+  backend?: "webgpu" | "webgl2";
 }
 
 export const CLARITY_OPACITY_PRESETS: Record<GlassClarity, number> = {
@@ -42,6 +68,15 @@ export interface LiquidGlassSettings {
   surfaceMode: SurfaceMode;
   refractionStrength: RefractionStrength;
   atmosphereEffect: AtmosphereEffect;
+  pointerFluid: boolean;
+  pointerWave: boolean;
+  fluidPalette: FluidPalette;
+  physicsOpacity: number;
+  physicsIntensity: OverlayIntensity;
+  objectWidgetEffect: ObjectWidgetEffect;
+  inkBlueprintStyle: InkBlueprintStyle;
+  objectWidgetPreset: ObjectPresetKey;
+  objectWidgetSize: ObjectWidgetSize;
   glassClarity: GlassClarity;
   glassOpacity: number;
   opticalScan: boolean;
@@ -62,6 +97,15 @@ export const DEFAULT_SETTINGS: LiquidGlassSettings = {
   surfaceMode: "clear",
   refractionStrength: "balanced",
   atmosphereEffect: "off",
+  pointerFluid: false,
+  pointerWave: false,
+  fluidPalette: "ink",
+  physicsOpacity: 78,
+  physicsIntensity: "balanced",
+  objectWidgetEffect: "off",
+  inkBlueprintStyle: "ink",
+  objectWidgetPreset: "prism",
+  objectWidgetSize: "md",
   glassClarity: "ultra-clear",
   glassOpacity: 0,
   opticalScan: false,

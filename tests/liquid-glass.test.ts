@@ -18,7 +18,8 @@ import { detectBackdropSvgSupport } from "../src/env";
 import { computeGlassOpacityVars } from "../src/enhancer";
 import { GlassFilterRegistry } from "../src/filter-registry";
 import { computeScanPose } from "../src/scan-effect";
-import { parseGlassOpacity } from "../src/types";
+import { PhysicsAtmosphereController } from "../src/studio-layers";
+import { DEFAULT_SETTINGS, parseGlassOpacity } from "../src/types";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -97,7 +98,7 @@ describe("EdgeEver Plugin API v2 manifest & pure achromatic glass styles contrac
     expect(manifest.entry).toBe("./main.js");
     expect(manifest.id).toMatch(/^[a-z0-9]+(?:[._-][a-z0-9]+)+$/);
     expect(manifest.id.startsWith("org.edgeever.")).toBe(false);
-    expect(manifest.version).toBe("3.9.0");
+    expect(manifest.version).toBe("4.0.0");
     expect(manifest.version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
     expect(manifest.platforms).toEqual(["web", "desktop"]);
     expect(manifest.themeApiVersion).toBeUndefined();
@@ -138,6 +139,22 @@ describe("EdgeEver Plugin API v2 manifest & pure achromatic glass styles contrac
       "rain",
       "snow",
     ]);
+    const pointerFluidField = manifest.settings.fields.find(
+      (f: { key: string }) => f.key === "pointer_fluid",
+    );
+    const pointerWaveField = manifest.settings.fields.find(
+      (f: { key: string }) => f.key === "pointer_wave",
+    );
+    expect(pointerFluidField?.type).toBe("boolean");
+    expect(pointerFluidField?.default).toBe(false);
+    expect(pointerWaveField?.type).toBe("boolean");
+    expect(pointerWaveField?.default).toBe(false);
+    expect(keys).toContain("fluid_palette");
+    expect(keys).toContain("object_widget_effect");
+    const fluidPaletteField = manifest.settings.fields.find(
+      (f: { key: string }) => f.key === "fluid_palette",
+    );
+    expect(fluidPaletteField.default).toBe("ink");
     expect(keys).not.toContain("desktop_window_material");
     expect(keys).toContain("glass_opacity");
     expect(keys).toContain("desktop_material_mode");
@@ -265,7 +282,7 @@ describe("EdgeEver Plugin API v2 manifest & pure achromatic glass styles contrac
     ).toBeNull();
   });
 
-  it("parses glass opacity safely and mirrors root built assets to dist/", () => {
+  it("parses glass opacity safely and mirrors root built assets to dist/", async () => {
     expect(parseGlassOpacity(0, 24)).toBe(0);
     expect(parseGlassOpacity("0", 24)).toBe(0);
     expect(parseGlassOpacity("15", 24)).toBe(15);
@@ -274,11 +291,65 @@ describe("EdgeEver Plugin API v2 manifest & pure achromatic glass styles contrac
     expect(parseGlassOpacity(120, 24)).toBe(85);
 
     // Root built files mirror dist/ so EdgeEver GitHub raw & release links both work zero-config
-    expect(readFileSync(path.join(rootDir, "main.js"), "utf8")).toBe(
-      readFileSync(path.join(rootDir, "dist", "main.js"), "utf8"),
-    );
+    const builtMain = readFileSync(path.join(rootDir, "main.js"), "utf8");
+    expect(builtMain).toBe(readFileSync(path.join(rootDir, "dist", "main.js"), "utf8"));
     expect(readFileSync(path.join(rootDir, "styles.css"), "utf8")).toBe(
       readFileSync(path.join(rootDir, "dist", "styles.css"), "utf8"),
     );
+    // Ensure merged WebGPU bundle stays under 5 MB and loads cleanly via data: URL
+    expect(Buffer.byteLength(builtMain, "utf8")).toBeLessThanOrEqual(5 * 1024 * 1024);
+    expect(builtMain).not.toContain("import.meta.url");
+    const dataUrl = `data:text/javascript;base64,${Buffer.from(builtMain, "utf8").toString("base64")}`;
+    const mod = await import(dataUrl);
+    expect(typeof mod.default?.activate).toBe("function");
+    expect(typeof mod.default?.deactivate).toBe("function");
+  });
+
+  it("allows pointer fluid and wave trails to be toggled independently and cleans up on null WebGL2", () => {
+    const children: Array<{ id?: string; dataset: Record<string, string>; style: { cssText: string }; removed?: boolean; children: unknown[]; appendChild: (c: unknown) => void; remove: () => void; setAttribute: () => void; getContext: () => null; isConnected: boolean }> = [];
+    const makeEl = () => {
+      const el = {
+        id: "",
+        dataset: {} as Record<string, string>,
+        style: { cssText: "" },
+        removed: false,
+        isConnected: true,
+        children: [] as unknown[],
+        appendChild(c: unknown) {
+          this.children.push(c);
+        },
+        remove() {
+          this.removed = true;
+          this.isConnected = false;
+        },
+        setAttribute() {},
+        getContext: () => null,
+      };
+      return el;
+    };
+    const fakeDoc = {
+      documentElement: {
+        getAttribute: () => null,
+        classList: { contains: () => false },
+        appendChild(c: (typeof children)[number]) {
+          children.push(c);
+        },
+      },
+      body: {
+        appendChild(c: (typeof children)[number]) {
+          children.push(c);
+        },
+      },
+      createElement: () => makeEl(),
+    } as unknown as Document;
+
+    const ctrl = new PhysicsAtmosphereController(fakeDoc);
+    ctrl.update({ ...DEFAULT_SETTINGS, atmosphereEffect: "snow", pointerFluid: true, pointerWave: true }, false);
+    expect(children.length).toBe(1);
+    // Both canvases gracefully removed when WebGL2 is unavailable
+    expect(children[0]!.children.every((c) => (c as { removed?: boolean }).removed)).toBe(true);
+    ctrl.update({ ...DEFAULT_SETTINGS, atmosphereEffect: "snow", pointerFluid: false, pointerWave: false }, false);
+    expect(children[0]!.removed).toBe(true);
+    ctrl.dispose();
   });
 });

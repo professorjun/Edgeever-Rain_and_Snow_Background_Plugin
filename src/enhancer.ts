@@ -208,7 +208,7 @@ export class EdgeEverGlassEnhancer {
           }
           if (
             target.closest(
-              "#edgeever-liquid-glass-scan, #edgeever-liquid-glass-codrops-rain, #edgeever-liquid-glass-three-snow, #edgeever-liquid-glass-custom-bg",
+              "#edgeever-liquid-glass-scan, #edgeever-liquid-glass-codrops-rain, #edgeever-liquid-glass-three-snow, #edgeever-liquid-glass-custom-bg, #edgeever-liquid-glass-physics-layer, #edgeever-liquid-glass-webgpu-widget",
             )
           ) {
             return false;

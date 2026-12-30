@@ -41,6 +41,15 @@ async function run() {
     target: ["es2022"],
     minify: false,
     legalComments: "inline",
+    plugins: [
+      {
+        name: "alias-three-exact-webgpu",
+        setup(b) {
+          const webgpuEntry = path.join(rootDir, "node_modules", "three", "build", "three.webgpu.js");
+          b.onResolve({ filter: /^three$/ }, () => ({ path: webgpuEntry }));
+        },
+      },
+    ],
     define: {
       __EE_LG_INLINE_CSS__: JSON.stringify(stylesCssSource),
     },
