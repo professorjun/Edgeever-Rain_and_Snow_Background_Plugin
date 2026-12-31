@@ -371,6 +371,23 @@ html[data-ee-lg-active="true"] .edgeever-workspace-editor .edgeever-editor {
   background-color: transparent !important;
 }
 
+/* Blend Markdown source mode (CodeMirror 6 & mobile plain-text fallback) into glass/backdrop */
+html[data-ee-lg-active="true"] .edgeever-markdown-source-editor,
+html[data-ee-lg-active="true"] .edgeever-markdown-source-editor .cm-theme,
+html[data-ee-lg-active="true"] .edgeever-markdown-source-editor .cm-editor,
+html[data-ee-lg-active="true"] .edgeever-markdown-source-editor .cm-scroller,
+html[data-ee-lg-active="true"] .edgeever-markdown-source-editor .cm-content,
+html[data-ee-lg-active="true"] .edgeever-markdown-source-editor .cm-gutters,
+html[data-ee-lg-active="true"] .edgeever-markdown-source-editor .cm-gutter,
+html[data-ee-lg-active="true"] .edgeever-editor textarea[data-edgeever-mobile-editor="plain-textarea"] {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+html[data-ee-lg-active="true"] .edgeever-editor textarea[data-edgeever-mobile-editor="plain-textarea"] {
+  border-color: transparent !important;
+}
+
 html[data-ee-lg-active="true"] .edgeever-workspace-editor .ProseMirror {
   color: var(--color-ink);
 }
@@ -404,11 +421,15 @@ html.dark[data-ee-lg-active="true"] .edgeever-workspace-editor {
 }
 
 /* Subtle readability veil on text when panels are set to 0% full transparency */
-html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-editor .ProseMirror {
+html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-editor .ProseMirror,
+html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-markdown-source-editor .cm-content,
+html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-editor textarea[data-edgeever-mobile-editor="plain-textarea"] {
   text-shadow: 0 1px 2px rgba(255, 255, 255, 0.72);
 }
 
-html.dark[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-editor .ProseMirror {
+html.dark[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-editor .ProseMirror,
+html.dark[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-markdown-source-editor .cm-content,
+html.dark[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-editor textarea[data-edgeever-mobile-editor="plain-textarea"] {
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
 }
 

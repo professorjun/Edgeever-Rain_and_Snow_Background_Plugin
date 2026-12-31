@@ -340,7 +340,7 @@ export class EdgeEverGlassEnhancer {
     for (const rule of SELECTOR_RULES) {
       const nodes = this.doc.querySelectorAll<HTMLElement>(rule.selector);
       for (const el of nodes) {
-        if (el.closest(".ProseMirror, .x6-graph-svg")) continue;
+        if (el.closest(".ProseMirror, .edgeever-markdown-source-editor, .x6-graph-svg")) continue;
         if (!found.has(el)) {
           found.set(el, { role: rule.role, tactile: rule.tactile });
         }

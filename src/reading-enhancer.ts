@@ -141,6 +141,13 @@ export class ReadingEnhancer {
   private findEditorAndScroller(): { editor: HTMLElement | null; scroller: HTMLElement | null } {
     const editorRoot = this.doc.querySelector<HTMLElement>(".edgeever-workspace-editor");
     if (!editorRoot) return { editor: null, scroller: null };
+    const sourceScroller = editorRoot.querySelector<HTMLElement>(
+      ".edgeever-markdown-source-editor .cm-scroller",
+    );
+    if (sourceScroller) {
+      const sourceContent = sourceScroller.querySelector<HTMLElement>(".cm-content") ?? sourceScroller;
+      return { editor: sourceContent, scroller: sourceScroller };
+    }
     const prose = editorRoot.querySelector<HTMLElement>(".ProseMirror") ?? editorRoot;
     let node: HTMLElement | null = prose;
     while (node && node !== this.doc.body) {

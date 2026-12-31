@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { computeGlassOpacityVars } from "../src/enhancer";
-import { estimateReadingTime } from "../src/reading-enhancer";
+import { estimateReadingTime, ReadingEnhancer } from "../src/reading-enhancer";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -46,5 +46,98 @@ describe("OLED dark mode, reading time estimator & attribution contracts", () =>
       expect(keys).toContain(k);
     }
     expect(manifest.permissions).not.toContain("network");
+  });
+
+  it("blends Markdown source mode (CodeMirror 6 & mobile plain-text fallback) into glass/backdrop", () => {
+    const css = readFileSync(path.join(rootDir, "src", "styles.css"), "utf8");
+    for (const selector of [
+      'html[data-ee-lg-active="true"] .edgeever-markdown-source-editor',
+      'html[data-ee-lg-active="true"] .edgeever-markdown-source-editor .cm-theme',
+      'html[data-ee-lg-active="true"] .edgeever-markdown-source-editor .cm-editor',
+      'html[data-ee-lg-active="true"] .edgeever-markdown-source-editor .cm-scroller',
+      'html[data-ee-lg-active="true"] .edgeever-markdown-source-editor .cm-content',
+      'html[data-ee-lg-active="true"] .edgeever-markdown-source-editor .cm-gutters',
+      'html[data-ee-lg-active="true"] .edgeever-markdown-source-editor .cm-gutter',
+      'html[data-ee-lg-active="true"] .edgeever-editor textarea[data-edgeever-mobile-editor="plain-textarea"]',
+      'html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-markdown-source-editor .cm-content',
+      'html.dark[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-markdown-source-editor .cm-content',
+    ]) {
+      expect(css).toContain(selector);
+    }
+    // Never strip CodeMirror selection, cursor, or search match highlights
+    expect(css).not.toContain(".cm-selectionBackground");
+    expect(css).not.toContain(".cm-cursor");
+    expect(css).not.toContain(".edgeever-search-match");
+
+    const enhancerSource = readFileSync(path.join(rootDir, "src", "enhancer.ts"), "utf8");
+    expect(enhancerSource).toContain(".edgeever-markdown-source-editor");
+  });
+
+  it("tracks CodeMirror .cm-scroller scroll progress in Markdown source mode", () => {
+    const appended: Array<Record<string, unknown>> = [];
+    const makeEl = (tag: string) => ({
+      tagName: tag.toUpperCase(),
+      id: "",
+      className: "",
+      hidden: false,
+      textContent: "",
+      isConnected: true,
+      style: { transform: "" },
+      setAttribute() {},
+      append() {},
+      remove() {
+        this.isConnected = false;
+      },
+    });
+    const sourceContent = {
+      textContent: "源码模式正文内容测试。".repeat(12),
+      querySelectorAll: () => [],
+    };
+    const sourceScroller = {
+      scrollHeight: 1200,
+      clientHeight: 400,
+      scrollTop: 200,
+      querySelector: (sel: string) => (sel === ".cm-content" ? sourceContent : null),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    };
+    const editorRoot = {
+      querySelector: (sel: string) =>
+        sel === ".edgeever-markdown-source-editor .cm-scroller" ? sourceScroller : null,
+    };
+    const fakeDoc = {
+      documentElement: {},
+      body: {
+        appendChild(el: Record<string, unknown>) {
+          appended.push(el);
+          return el;
+        },
+      },
+      createElement: makeEl,
+      querySelector: (sel: string) => (sel === ".edgeever-workspace-editor" ? editorRoot : null),
+    } as unknown as Document;
+
+    vi.stubGlobal("window", { setTimeout, clearTimeout });
+    try {
+      const enhancer = new ReadingEnhancer(fakeDoc, false, true);
+      enhancer.start();
+      const bar = appended.find((el) => el.id === "ee-lg-reading-progress-bar") as
+        | { style: { transform: string } }
+        | undefined;
+      const pill = appended.find((el) => el.id === "ee-lg-reading-progress-pill") as
+        | { hidden: boolean; textContent: string }
+        | undefined;
+      expect(sourceScroller.addEventListener).toHaveBeenCalledWith(
+        "scroll",
+        expect.any(Function),
+        { passive: true },
+      );
+      expect(bar?.style.transform).toBe("scaleX(0.2500)");
+      expect(pill?.hidden).toBe(false);
+      expect(pill?.textContent).toContain("25%");
+      enhancer.dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
