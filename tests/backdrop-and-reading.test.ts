@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { computeGlassOpacityVars } from "../src/enhancer";
+import { computeGlassOpacityVars, computeNoteTextBgVars } from "../src/enhancer";
 import { estimateReadingTime, ReadingEnhancer } from "../src/reading-enhancer";
+import { parseNoteTextBgOpacity } from "../src/types";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -71,6 +72,64 @@ describe("OLED dark mode, reading time estimator & attribution contracts", () =>
 
     const enhancerSource = readFileSync(path.join(rootDir, "src", "enhancer.ts"), "utf8");
     expect(enhancerSource).toContain(".edgeever-markdown-source-editor");
+  });
+
+  it("applies light translucent glass to AI sidebar, tables, blockquotes, and code blocks", () => {
+    const css = readFileSync(path.join(rootDir, "src", "styles.css"), "utf8");
+    for (const token of [
+      "--ee-lg-surface-prose:",
+      "--ee-lg-surface-prose-strong:",
+      "--ee-lg-surface-prose-stripe:",
+      'html[data-ee-lg-active="true"] .ProseMirror .tableWrapper',
+      'html[data-ee-lg-active="true"] .ProseMirror th',
+      'html[data-ee-lg-active="true"] .ProseMirror td',
+      'html[data-ee-lg-active="true"] .ProseMirror blockquote',
+      'html[data-ee-lg-active="true"] .ProseMirror pre',
+      'html[data-ee-lg-active="true"] .ProseMirror .edgeever-code-source',
+      'html[data-ee-lg-active="true"] #root aside[class*="bg-card"]:not([class*="fixed"])',
+      'html[data-ee-lg-active="true"] #root aside[class*="bg-card"][class*="fixed"]',
+      'html[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] #root aside[class*="bg-card"] > div[class*="bg-card"]',
+    ]) {
+      expect(css).toContain(token);
+    }
+    // Preserve TipTap selectedCell overlay pseudo-element
+    expect(css).not.toContain(".selectedCell");
+  });
+
+  it("supports adjustable 0%-90% note text backdrop opacity in settings, enhancer, CSS, and studio slider", () => {
+    expect(parseNoteTextBgOpacity(0, 35)).toBe(0);
+    expect(parseNoteTextBgOpacity("35", 0)).toBe(35);
+    expect(parseNoteTextBgOpacity(120, 0)).toBe(90);
+    expect(parseNoteTextBgOpacity(-10, 0)).toBe(0);
+    expect(parseNoteTextBgOpacity("", 35)).toBe(35);
+
+    const clear = computeNoteTextBgVars(0, false);
+    expect(clear.bg).toBe("transparent");
+    expect(clear.blurPx).toBe("0px");
+
+    const lightMid = computeNoteTextBgVars(40, false);
+    expect(lightMid.bg).toBe("rgba(255, 255, 255, 0.400)");
+    expect(parseFloat(lightMid.blurPx)).toBeGreaterThan(0);
+
+    const darkOled = computeNoteTextBgVars(60, true, true);
+    expect(darkOled.bg).toBe("rgba(0, 0, 0, 0.600)");
+
+    const manifest = JSON.parse(readFileSync(path.join(rootDir, "manifest.json"), "utf8"));
+    const field = manifest.settings.fields.find(
+      (f: { key: string }) => f.key === "note_text_bg_opacity",
+    );
+    expect(field?.type).toBe("number");
+    expect(field?.min).toBe(0);
+    expect(field?.max).toBe(90);
+    expect(field?.default).toBe(0);
+
+    const css = readFileSync(path.join(rootDir, "src", "styles.css"), "utf8");
+    expect(css).toContain('html[data-ee-lg-active="true"]:not([data-ee-lg-text-bg-opacity="0"]) .edgeever-editor .ProseMirror');
+    expect(css).toContain('html[data-ee-lg-active="true"]:not([data-ee-lg-text-bg-opacity="0"]) .edgeever-markdown-source-editor .cm-editor');
+
+    const inspectorSource = readFileSync(path.join(rootDir, "src", "inspector.ts"), "utf8");
+    expect(inspectorSource).toContain("ee-lg-text-bg-opacity-range");
+    expect(inspectorSource).toContain("data-text-bg-pick");
   });
 
   it("tracks CodeMirror .cm-scroller scroll progress in Markdown source mode", () => {

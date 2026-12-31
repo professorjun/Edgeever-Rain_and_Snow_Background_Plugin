@@ -18,6 +18,52 @@ export interface GlassOpacityVars {
   blurPx: string;
 }
 
+export interface NoteTextBgVars {
+  bg: string;
+  blurPx: string;
+  border: string;
+  shadow: string;
+}
+
+/**
+ * Maps the 0%–90% note text backdrop slider onto a dedicated translucent
+ * reading surface behind note body text (ProseMirror & Markdown source mode).
+ */
+export function computeNoteTextBgVars(
+  opacityPercent: number,
+  dark: boolean,
+  oledDark = false,
+): NoteTextBgVars {
+  const pct = clamp(Math.round(opacityPercent), 0, 90);
+  if (pct === 0) {
+    return {
+      bg: "transparent",
+      blurPx: "0px",
+      border: "transparent",
+      shadow: "none",
+    };
+  }
+  const p = pct / 100;
+  const blur = Math.round((3 + p * 14) * 10) / 10;
+  if (dark) {
+    const base = oledDark ? "0, 0, 0" : "12, 16, 20";
+    const borderA = clamp(0.08 + p * 0.14, 0.08, 0.22);
+    return {
+      bg: `rgba(${base}, ${p.toFixed(3)})`,
+      blurPx: `${blur}px`,
+      border: `rgba(255, 255, 255, ${borderA.toFixed(3)})`,
+      shadow: "0 8px 28px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.14)",
+    };
+  }
+  const borderA = clamp(0.28 + p * 0.44, 0.28, 0.72);
+  return {
+    bg: `rgba(255, 255, 255, ${p.toFixed(3)})`,
+    blurPx: `${blur}px`,
+    border: `rgba(255, 255, 255, ${borderA.toFixed(3)})`,
+    shadow: "0 6px 22px rgba(12, 18, 24, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.78)",
+  };
+}
+
 /**
  * Maps a continuous 0%–85% glass surface opacity slider onto coordinated
  * translucent panel fills and blur depth for light & dark themes.
@@ -276,6 +322,10 @@ export class EdgeEverGlassEnhancer {
     setAttr("data-ee-lg-engine", engine);
     setAttr("data-ee-lg-clarity", this.settings.glassClarity);
     setAttr("data-ee-lg-opacity", String(clamp(Math.round(this.settings.glassOpacity), 0, 85)));
+    setAttr(
+      "data-ee-lg-text-bg-opacity",
+      String(clamp(Math.round(this.settings.noteTextBgOpacity), 0, 90)),
+    );
     setAttr("data-ee-lg-strength", this.settings.refractionStrength);
     setAttr("data-ee-lg-appearance", this.settings.appearanceMode);
     setAttr("data-ee-lg-palette", this.settings.materialPalette);
@@ -309,6 +359,16 @@ export class EdgeEverGlassEnhancer {
     setVar("--workspace-sidebar", vars.sidebarBg);
     setVar("--workspace-memo-list", vars.listBg);
     setVar("--workspace-editor", vars.editorBg);
+
+    const textBg = computeNoteTextBgVars(
+      this.settings.noteTextBgOpacity,
+      effectiveDark,
+      effectiveDark && this.settings.oledDark,
+    );
+    setVar("--ee-lg-text-bg", textBg.bg);
+    setVar("--ee-lg-text-bg-blur", textBg.blurPx);
+    setVar("--ee-lg-text-bg-border", textBg.border);
+    setVar("--ee-lg-text-bg-shadow", textBg.shadow);
   }
 
   private scheduleScan(): void {
@@ -474,6 +534,7 @@ export class EdgeEverGlassEnhancer {
       "data-ee-lg-engine",
       "data-ee-lg-clarity",
       "data-ee-lg-opacity",
+      "data-ee-lg-text-bg-opacity",
       "data-ee-lg-strength",
       "data-ee-lg-reduced-motion",
       "data-ee-lg-reduced-transparency",
@@ -490,6 +551,10 @@ export class EdgeEverGlassEnhancer {
       "--workspace-sidebar",
       "--workspace-memo-list",
       "--workspace-editor",
+      "--ee-lg-text-bg",
+      "--ee-lg-text-bg-blur",
+      "--ee-lg-text-bg-border",
+      "--ee-lg-text-bg-shadow",
     ]) {
       html.style.removeProperty(prop);
     }

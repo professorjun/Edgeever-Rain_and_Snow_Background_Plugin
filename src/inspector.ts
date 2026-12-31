@@ -17,6 +17,7 @@ import type { EdgeEverGlassEnhancer } from "./enhancer";
 import { clamp } from "./optics";
 import {
   CLARITY_OPACITY_PRESETS,
+  TEXT_BG_OPACITY_PRESETS,
   type AtmosphereEffect,
   type CustomBackgroundConfig,
   type CustomObjectAsset,
@@ -43,6 +44,7 @@ export interface InspectorDeps {
   onPreviewSettings?: (patch: Partial<LiquidGlassSettings>) => void;
   onPatchSettings: (patch: Partial<LiquidGlassSettings>) => Promise<void>;
   onPreviewOpacity: (opacity: number) => void;
+  onPreviewNoteTextBgOpacity?: (opacity: number) => void;
   onOpenBackgroundWindow: () => void;
   onUpdateBackground?: (next: CustomBackgroundConfig) => Promise<void>;
   onPreviewBackground?: (next: CustomBackgroundConfig) => void;
@@ -70,6 +72,12 @@ const CLARITY_OPTIONS: Array<{ value: GlassClarity; label: string }> = [
   { value: "ultra-clear", label: "全透 0%" },
   { value: "crystal", label: "纯净水晶" },
   { value: "balanced", label: "柔雾护眼" },
+];
+
+const TEXT_BG_OPTIONS: Array<{ value: keyof typeof TEXT_BG_OPACITY_PRESETS; label: string }> = [
+  { value: "clear", label: "无底 0%" },
+  { value: "veil", label: "轻纱 35%" },
+  { value: "paper", label: "护眼 70%" },
 ];
 
 const INTENSITY_OPTIONS: Array<{ value: OverlayIntensity; label: string }> = [
@@ -206,6 +214,30 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
             </div>
           </div>
 
+          <div class="ee-lg-control-row ee-lg-slider-row">
+            <label class="ee-lg-control-label" for="ee-lg-text-bg-opacity-range">文字背景</label>
+            <div class="ee-lg-slider-wrap">
+              <span class="ee-lg-slider-hint">无底 0%</span>
+              <input
+                id="ee-lg-text-bg-opacity-range"
+                type="range"
+                class="ee-lg-slider"
+                min="0"
+                max="90"
+                step="1"
+                value="${current.noteTextBgOpacity}"
+                aria-label="调节笔记文字背景透明度百分比（0% 为无底全透明）"
+              />
+              <span class="ee-lg-slider-hint">护眼实底</span>
+              <output class="ee-lg-slider-value" data-role="text-bg-opacity-value">${current.noteTextBgOpacity}%</output>
+            </div>
+            <div class="ee-lg-seg" role="group" aria-label="笔记文字背景快捷预设">
+              ${TEXT_BG_OPTIONS.map(
+                (o) => `<button type="button" class="ee-lg-seg__btn" data-text-bg-pick="${o.value}">${o.label}</button>`,
+              ).join("")}
+            </div>
+          </div>
+
           <details class="ee-lg-advanced">
             <summary>高级光学调试（开发预览）</summary>
             <div class="ee-lg-control-row">
@@ -336,6 +368,8 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
   const physicsOpacityValEl = container.querySelector<HTMLElement>('[data-role="physics-opacity-val"]')!;
   const opacityInput = container.querySelector<HTMLInputElement>("#ee-lg-opacity-range")!;
   const opacityValueEl = container.querySelector<HTMLElement>('[data-role="opacity-value"]')!;
+  const textBgOpacityInput = container.querySelector<HTMLInputElement>("#ee-lg-text-bg-opacity-range")!;
+  const textBgOpacityValueEl = container.querySelector<HTMLElement>('[data-role="text-bg-opacity-value"]')!;
   const stageEl = container.querySelector<HTMLElement>(".ee-lg-stage")!;
   const barEl = container.querySelector<HTMLElement>(".ee-lg-demo-bar")!;
   const thumbEl = container.querySelector<HTMLElement>(".ee-lg-demo-bar__thumb")!;
@@ -448,6 +482,7 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
       <span class="ee-lg-badge">${effectTagMap[current.atmosphereEffect]}</span>
       ${trailTags.length ? `<span class="ee-lg-badge">拖影：${trailTags.join(" + ")}</span>` : ""}
       <span class="ee-lg-badge">透明度：${current.glassOpacity}%</span>
+      ${current.noteTextBgOpacity > 0 ? `<span class="ee-lg-badge">文字背景：${current.noteTextBgOpacity}%</span>` : ""}
     `;
 
     stageEl.setAttribute("data-scene", stageTone);
@@ -489,6 +524,14 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
     });
     opacityInput.value = String(current.glassOpacity);
     opacityValueEl.textContent = `${current.glassOpacity}%`;
+
+    container.querySelectorAll<HTMLButtonElement>("[data-text-bg-pick]").forEach((btn) => {
+      const presetKey = btn.dataset.textBgPick as keyof typeof TEXT_BG_OPACITY_PRESETS;
+      const matches = TEXT_BG_OPACITY_PRESETS[presetKey] === current.noteTextBgOpacity;
+      btn.setAttribute("aria-pressed", String(matches));
+    });
+    textBgOpacityInput.value = String(current.noteTextBgOpacity);
+    textBgOpacityValueEl.textContent = `${current.noteTextBgOpacity}%`;
 
     container.querySelectorAll<HTMLButtonElement>("[data-webgpu-id]").forEach((btn) => {
       btn.setAttribute("aria-pressed", String(btn.dataset.webgpuId === selectedObjectId));
@@ -644,6 +687,13 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
       return;
     }
 
+    if (btn.dataset.textBgPick) {
+      const preset = btn.dataset.textBgPick as keyof typeof TEXT_BG_OPACITY_PRESETS;
+      const presetOpacity = TEXT_BG_OPACITY_PRESETS[preset];
+      void deps.onPatchSettings({ noteTextBgOpacity: presetOpacity }).then(() => renderState());
+      return;
+    }
+
     if (btn.dataset.webgpuId) {
       selectedObjectId = btn.dataset.webgpuId as ObjectEffectId;
       renderState();
@@ -739,6 +789,24 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
     void deps.onPatchSettings({ glassOpacity: val }).then(() => renderState());
   };
 
+  const onTextBgOpacityInput = () => {
+    const raw = Number(textBgOpacityInput.value);
+    const val = clamp(Number.isFinite(raw) ? raw : 0, 0, 90);
+    textBgOpacityValueEl.textContent = `${val}%`;
+    if (deps.onPreviewNoteTextBgOpacity) {
+      deps.onPreviewNoteTextBgOpacity(val);
+    } else {
+      deps.onPreviewSettings?.({ noteTextBgOpacity: val });
+    }
+  };
+
+  const onTextBgOpacityChange = () => {
+    const raw = Number(textBgOpacityInput.value);
+    const val = clamp(Number.isFinite(raw) ? raw : 0, 0, 90);
+    textBgOpacityValueEl.textContent = `${val}%`;
+    void deps.onPatchSettings({ noteTextBgOpacity: val }).then(() => renderState());
+  };
+
   const onPhysicsOpacityInput = () => {
     const val = clamp(Math.round(Number(physicsOpacityInput.value) || 78), 10, 100);
     physicsOpacityValEl.textContent = `${val}%`;
@@ -789,6 +857,8 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
 
   opacityInput.addEventListener("input", onOpacityInput);
   opacityInput.addEventListener("change", onOpacityChange);
+  textBgOpacityInput.addEventListener("input", onTextBgOpacityInput);
+  textBgOpacityInput.addEventListener("change", onTextBgOpacityChange);
   physicsOpacityInput.addEventListener("input", onPhysicsOpacityInput);
   physicsOpacityInput.addEventListener("change", onPhysicsOpacityChange);
   fileInput?.addEventListener("change", onFileChange);
@@ -814,6 +884,8 @@ export function mountOpticalInspector(container: HTMLElement, deps: InspectorDep
     disposeBgDialog = null;
     opacityInput.removeEventListener("input", onOpacityInput);
     opacityInput.removeEventListener("change", onOpacityChange);
+    textBgOpacityInput.removeEventListener("input", onTextBgOpacityInput);
+    textBgOpacityInput.removeEventListener("change", onTextBgOpacityChange);
     physicsOpacityInput.removeEventListener("input", onPhysicsOpacityInput);
     physicsOpacityInput.removeEventListener("change", onPhysicsOpacityChange);
     fileInput?.removeEventListener("change", onFileChange);

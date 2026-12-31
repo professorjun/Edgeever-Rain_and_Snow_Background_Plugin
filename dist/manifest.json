@@ -2,7 +2,7 @@
   "type": "plugin",
   "id": "com.stylekit.edgeever.liquid-glass",
   "name": "Liquid Glass Appearance",
-  "version": "4.0.1",
+  "version": "4.0.2",
   "apiVersion": "2",
   "settingsUi": "host",
   "description": "Clean colorless Liquid Glass for EdgeEver with custom background import, Codrops raindrops, bokeh snow, stackable pointer trail effects (7-pass Sumi-e Navier-Stokes ink fluid & 2D wave ripples), 5 WebGPU/TSL 3D floating widgets, and 0%-85% glass opacity.",
@@ -242,6 +242,22 @@
           "zh-CN": {
             "label": "玻璃底色浓度 / 不透明度（%）",
             "description": "按 1% 精度调节三栏玻璃透明程度（0% 全透明无模糊 — 85% 柔雾偏实），与光学工坊滑条实时同步。"
+          }
+        }
+      },
+      {
+        "key": "note_text_bg_opacity",
+        "type": "number",
+        "label": "Note text backdrop opacity (%)",
+        "description": "Independently tunes a frosted reading backdrop behind note body text (rich text & Markdown source mode, 0%–90%) so text stays crisp over detailed wallpapers.",
+        "default": 0,
+        "min": 0,
+        "max": 90,
+        "step": 1,
+        "locales": {
+          "zh-CN": {
+            "label": "笔记文字背景透明度 / 浓度（%）",
+            "description": "独立调节笔记正文（富文本与源码模式）文字背后阅读底板的透明度（0% 全透融入背景 — 90% 高对比护眼底板），与光学工坊滑条实时同步。"
           }
         }
       },

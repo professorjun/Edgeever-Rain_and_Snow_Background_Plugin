@@ -30,6 +30,14 @@ html[data-ee-lg-active="true"] {
   --surface-tinted-glass: rgba(248, 250, 252, 0.78);
   --surface-solid-content: rgba(250, 251, 252, 0.94);
 
+  /* Light translucent glass tokens for rich prose surfaces (tables, quotes, code) & AI sidebar */
+  --ee-lg-surface-prose: rgba(255, 255, 255, 0.30);
+  --ee-lg-surface-prose-strong: rgba(255, 255, 255, 0.44);
+  --ee-lg-surface-prose-stripe: rgba(255, 255, 255, 0.16);
+  --ee-lg-surface-prose-border: rgba(22, 28, 34, 0.14);
+  --ee-lg-surface-prose-edge: rgba(255, 255, 255, 0.62);
+  --ee-lg-surface-prose-blur: 6px;
+
   /* Crisp Optical Glass Cut-Edge Specular Highlights (pure white / neutral shadow only) */
   --ee-lg-pane-border: rgba(255, 255, 255, 0.62);
   --ee-lg-pane-shadow:
@@ -135,6 +143,13 @@ html.dark[data-ee-lg-active="true"] {
   --surface-clear-glass-on-light: rgba(22, 27, 32, 0.42);
   --surface-tinted-glass: rgba(18, 22, 27, 0.78);
   --surface-solid-content: rgba(18, 22, 27, 0.94);
+
+  --ee-lg-surface-prose: rgba(14, 18, 24, 0.36);
+  --ee-lg-surface-prose-strong: rgba(255, 255, 255, 0.10);
+  --ee-lg-surface-prose-stripe: rgba(255, 255, 255, 0.04);
+  --ee-lg-surface-prose-border: rgba(255, 255, 255, 0.14);
+  --ee-lg-surface-prose-edge: rgba(255, 255, 255, 0.18);
+  --ee-lg-surface-prose-blur: 6px;
 
   --ee-lg-pane-border: rgba(255, 255, 255, 0.16);
   --ee-lg-pane-shadow:
@@ -349,6 +364,20 @@ html[data-ee-lg-active="true"] .edgeever-workspace-editor {
   -webkit-backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));
 }
 
+html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] {
+  --ee-lg-surface-prose: rgba(255, 255, 255, 0.22);
+  --ee-lg-surface-prose-strong: rgba(255, 255, 255, 0.34);
+  --ee-lg-surface-prose-stripe: rgba(255, 255, 255, 0.12);
+  --ee-lg-surface-prose-blur: 5px;
+}
+
+html.dark[data-ee-lg-active="true"][data-ee-lg-opacity="0"] {
+  --ee-lg-surface-prose: rgba(14, 18, 24, 0.26);
+  --ee-lg-surface-prose-strong: rgba(255, 255, 255, 0.08);
+  --ee-lg-surface-prose-stripe: rgba(255, 255, 255, 0.03);
+  --ee-lg-surface-prose-blur: 5px;
+}
+
 /* At 0% opacity, panels become strictly crystal-clear transparent glass with zero frosted haze */
 html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-sidebar,
 html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-memo-list,
@@ -392,6 +421,177 @@ html[data-ee-lg-active="true"] .edgeever-workspace-editor .ProseMirror {
   color: var(--color-ink);
 }
 
+/* Dedicated adjustable translucent backdrop behind note body text (0%–90%) */
+html[data-ee-lg-active="true"]:not([data-ee-lg-text-bg-opacity="0"]) .edgeever-editor .ProseMirror {
+  background: var(--ee-lg-text-bg) !important;
+  background-color: var(--ee-lg-text-bg) !important;
+  backdrop-filter: blur(var(--ee-lg-text-bg-blur)) saturate(1.06);
+  -webkit-backdrop-filter: blur(var(--ee-lg-text-bg-blur)) saturate(1.06);
+  border-radius: 16px;
+  border: 1px solid var(--ee-lg-text-bg-border);
+  box-shadow: var(--ee-lg-text-bg-shadow);
+  padding: 20px 28px 56px;
+}
+
+html[data-ee-lg-active="true"]:not([data-ee-lg-text-bg-opacity="0"]) .edgeever-markdown-source-editor .cm-editor,
+html[data-ee-lg-active="true"]:not([data-ee-lg-text-bg-opacity="0"]) .edgeever-editor textarea[data-edgeever-mobile-editor="plain-textarea"] {
+  background: var(--ee-lg-text-bg) !important;
+  background-color: var(--ee-lg-text-bg) !important;
+  backdrop-filter: blur(var(--ee-lg-text-bg-blur)) saturate(1.06);
+  -webkit-backdrop-filter: blur(var(--ee-lg-text-bg-blur)) saturate(1.06);
+  border-radius: 16px;
+  border: 1px solid var(--ee-lg-text-bg-border) !important;
+  box-shadow: var(--ee-lg-text-bg-shadow);
+}
+
+/* ==========================================================================
+ * Light Translucent Glass Surfaces: Rich Tables, Quotes, Code Blocks & AI Sidebar
+ * ========================================================================== */
+
+/* Markdown & ProseMirror tables */
+html[data-ee-lg-active="true"] .ProseMirror .tableWrapper,
+html[data-ee-lg-active="true"] .markdown-content .tableWrapper {
+  background: var(--ee-lg-surface-prose) !important;
+  border-color: var(--ee-lg-surface-prose-edge) !important;
+  backdrop-filter: blur(var(--ee-lg-surface-prose-blur)) saturate(1.06);
+  -webkit-backdrop-filter: blur(var(--ee-lg-surface-prose-blur)) saturate(1.06);
+  box-shadow:
+    0 4px 16px rgba(12, 18, 24, 0.06),
+    inset 0 1px 0 var(--ee-lg-surface-prose-edge) !important;
+}
+
+html[data-ee-lg-active="true"] .ProseMirror th,
+html[data-ee-lg-active="true"] .markdown-content th {
+  background: var(--ee-lg-surface-prose-strong) !important;
+  border-color: var(--ee-lg-surface-prose-border) !important;
+  color: rgb(var(--slate-950-rgb)) !important;
+}
+
+html[data-ee-lg-active="true"] .ProseMirror td,
+html[data-ee-lg-active="true"] .markdown-content td {
+  background: transparent !important;
+  border-color: var(--ee-lg-surface-prose-border) !important;
+}
+
+html[data-ee-lg-active="true"] .ProseMirror tbody:where(:has(> tr:first-child > th)) > tr:nth-child(2n+3) > td,
+html[data-ee-lg-active="true"] .ProseMirror tbody:where(:not(:has(> tr:first-child > th))) > tr:nth-child(even) > td,
+html[data-ee-lg-active="true"] .markdown-content tbody:where(:has(> tr:first-child > th)) > tr:nth-child(2n+3) > td,
+html[data-ee-lg-active="true"] .markdown-content tbody:where(:not(:has(> tr:first-child > th))) > tr:nth-child(even) > td {
+  background: var(--ee-lg-surface-prose-stripe) !important;
+}
+
+/* Blockquotes, code blocks & inline code */
+html[data-ee-lg-active="true"] .ProseMirror blockquote,
+html[data-ee-lg-active="true"] .markdown-content blockquote {
+  background: var(--ee-lg-surface-prose) !important;
+  border: 1px solid var(--ee-lg-surface-prose-edge);
+  border-left: 3px solid var(--ee-lg-surface-prose-border);
+  color: rgb(var(--slate-900-rgb));
+  backdrop-filter: blur(var(--ee-lg-surface-prose-blur)) saturate(1.06);
+  -webkit-backdrop-filter: blur(var(--ee-lg-surface-prose-blur)) saturate(1.06);
+}
+
+html[data-ee-lg-active="true"] .ProseMirror pre,
+html[data-ee-lg-active="true"] .markdown-content pre,
+html[data-ee-lg-active="true"] .ProseMirror .edgeever-code-source {
+  background: var(--ee-lg-surface-prose) !important;
+  border-color: var(--ee-lg-surface-prose-edge) !important;
+  backdrop-filter: blur(var(--ee-lg-surface-prose-blur)) saturate(1.06);
+  -webkit-backdrop-filter: blur(var(--ee-lg-surface-prose-blur)) saturate(1.06);
+}
+
+html[data-ee-lg-active="true"] .ProseMirror :is(.edgeever-code-block, .edgeever-notebook-code) .edgeever-code-header {
+  background: var(--ee-lg-surface-prose-strong) !important;
+  border-color: var(--ee-lg-surface-prose-edge) !important;
+}
+
+html[data-ee-lg-active="true"] .ProseMirror :not(pre) > code,
+html[data-ee-lg-active="true"] .markdown-content :not(pre) > code {
+  background: var(--ee-lg-surface-prose-strong) !important;
+  border: 1px solid var(--ee-lg-surface-prose-border);
+  color: rgb(var(--slate-950-rgb));
+}
+
+/* Right-side AI Assistant Sidebar (AiSidebar.tsx) */
+html[data-ee-lg-active="true"] #root aside[class*="bg-card"]:not([class*="fixed"]) {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+html[data-ee-lg-active="true"] #root aside[class*="bg-card"]:not([class*="fixed"]) > div[class*="bg-card"] {
+  background: var(--ee-lg-pane-list-bg) !important;
+  border-left-color: var(--ee-lg-surface-prose-edge) !important;
+  backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));
+  -webkit-backdrop-filter: blur(var(--ee-lg-pane-blur)) saturate(var(--ee-lg-pane-sat));
+}
+
+html[data-ee-lg-active="true"][data-ee-lg-opacity="0"] #root aside[class*="bg-card"]:not([class*="fixed"]) > div[class*="bg-card"] {
+  background: var(--ee-lg-surface-prose) !important;
+  backdrop-filter: blur(var(--ee-lg-surface-prose-blur)) saturate(1.05);
+  -webkit-backdrop-filter: blur(var(--ee-lg-surface-prose-blur)) saturate(1.05);
+}
+
+/* Narrow-viewport floating AI drawer keeps tinted glass so it stays legible over editor text */
+html[data-ee-lg-active="true"] #root aside[class*="bg-card"][class*="fixed"],
+html[data-ee-lg-active="true"] #root aside[class*="bg-card"][class*="fixed"] > div[class*="bg-card"] {
+  background: var(--surface-tinted-glass) !important;
+  border-left-color: var(--ee-lg-surface-prose-edge) !important;
+  backdrop-filter: blur(18px) saturate(1.12);
+  -webkit-backdrop-filter: blur(18px) saturate(1.12);
+}
+
+html[data-ee-lg-active="true"] #root aside[class*="bg-card"] > div > div[class*="bg-card"] {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+html[data-ee-lg-active="true"] #root aside[class*="bg-card"] .border-slate-200 {
+  border-color: var(--ee-lg-surface-prose-border) !important;
+}
+
+html[data-ee-lg-active="true"] #root aside[class*="bg-card"] [data-slot="input-group"],
+html[data-ee-lg-active="true"] #root aside[class*="bg-card"] form [class*="bg-card"],
+html[data-ee-lg-active="true"] #root aside[class*="bg-card"] ul[class*="bg-card"],
+html[data-ee-lg-active="true"] #root aside[class*="bg-card"] [data-selection-pin] {
+  background: var(--ee-lg-surface-prose-strong) !important;
+  border-color: var(--ee-lg-surface-prose-edge) !important;
+  backdrop-filter: blur(var(--ee-lg-surface-prose-blur)) saturate(1.06);
+  -webkit-backdrop-filter: blur(var(--ee-lg-surface-prose-blur)) saturate(1.06);
+}
+
+html[data-ee-lg-active="true"] #root aside[class*="bg-card"] button[class*="border"]:not([class*="bg-slate-900"]):not([disabled]) {
+  background-color: var(--ee-lg-surface-prose-strong) !important;
+  border-color: var(--ee-lg-surface-prose-edge) !important;
+}
+
+html[data-ee-lg-active="true"] #root aside[class*="bg-card"] textarea,
+html[data-ee-lg-active="true"] #root aside[class*="bg-card"] input {
+  background-color: transparent !important;
+}
+
+/* High-contrast text tokens inside translucent AI sidebar */
+html[data-ee-lg-active="true"] #root aside[class*="bg-card"] {
+  --slate-950-rgb: 10 14 18;
+  --slate-900-rgb: 14 19 24;
+  --slate-800-rgb: 22 28 34;
+  --slate-700-rgb: 30 37 44;
+  --slate-600-rgb: 40 48 56;
+  --slate-500-rgb: 52 61 70;
+  --slate-400-rgb: 72 82 92;
+  --muted-foreground: 208 16% 24%;
+}
+
+html.dark[data-ee-lg-active="true"] #root aside[class*="bg-card"] {
+  --slate-950-rgb: 252 254 255;
+  --slate-900-rgb: 246 249 252;
+  --slate-800-rgb: 236 241 246;
+  --slate-700-rgb: 224 231 238;
+  --slate-600-rgb: 210 219 228;
+  --slate-500-rgb: 194 205 216;
+  --slate-400-rgb: 176 188 200;
+  --muted-foreground: 210 18% 80%;
+}
+
 /* Deepened high-contrast typography tokens inside transparent sidebar, memo list & editor
  * so note titles, body text, excerpts, timestamps, and tags stay crisp and never wash out to gray. */
 html[data-ee-lg-active="true"] .edgeever-workspace-sidebar,
@@ -431,6 +631,13 @@ html.dark[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-workspace-
 html.dark[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-markdown-source-editor .cm-content,
 html.dark[data-ee-lg-active="true"][data-ee-lg-opacity="0"] .edgeever-editor textarea[data-edgeever-mobile-editor="plain-textarea"] {
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
+}
+
+/* Drop 0%-panel text-shadow once a dedicated note text backdrop is active */
+html[data-ee-lg-active="true"]:not([data-ee-lg-text-bg-opacity="0"]) .edgeever-workspace-editor .ProseMirror,
+html[data-ee-lg-active="true"]:not([data-ee-lg-text-bg-opacity="0"]) .edgeever-markdown-source-editor .cm-content,
+html[data-ee-lg-active="true"]:not([data-ee-lg-text-bg-opacity="0"]) .edgeever-editor textarea[data-edgeever-mobile-editor="plain-textarea"] {
+  text-shadow: none;
 }
 
 /* Clean Transparent Glass Note Cards */
@@ -683,7 +890,12 @@ html[data-ee-lg-active="true"] [data-ee-lg-override-mode="frosted"] {
 html[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] [data-ee-lg-role],
 html[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] .edgeever-workspace-sidebar,
 html[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] .edgeever-workspace-memo-list,
-html[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] .edgeever-workspace-editor {
+html[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] .edgeever-workspace-editor,
+html[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] #root aside[class*="bg-card"] > div[class*="bg-card"],
+html[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] .ProseMirror .tableWrapper,
+html[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] .ProseMirror blockquote,
+html[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] .ProseMirror pre,
+html[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] .ProseMirror .edgeever-code-source {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   background: var(--surface-solid-content) !important;
@@ -694,7 +906,12 @@ html[data-ee-lg-active="true"][data-ee-lg-reduced-transparency="true"] .edgeever
   html[data-ee-lg-active="true"] [data-ee-lg-role],
   html[data-ee-lg-active="true"] .edgeever-workspace-sidebar,
   html[data-ee-lg-active="true"] .edgeever-workspace-memo-list,
-  html[data-ee-lg-active="true"] .edgeever-workspace-editor {
+  html[data-ee-lg-active="true"] .edgeever-workspace-editor,
+  html[data-ee-lg-active="true"] #root aside[class*="bg-card"] > div[class*="bg-card"],
+  html[data-ee-lg-active="true"] .ProseMirror .tableWrapper,
+  html[data-ee-lg-active="true"] .ProseMirror blockquote,
+  html[data-ee-lg-active="true"] .ProseMirror pre,
+  html[data-ee-lg-active="true"] .ProseMirror .edgeever-code-source {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
     background: var(--surface-solid-content) !important;
@@ -720,7 +937,12 @@ html[data-ee-lg-active="true"][data-ee-lg-reduced-motion="true"] [data-ee-lg-tac
   html[data-ee-lg-active="true"] [data-ee-lg-role],
   html[data-ee-lg-active="true"] .edgeever-workspace-sidebar,
   html[data-ee-lg-active="true"] .edgeever-workspace-memo-list,
-  html[data-ee-lg-active="true"] .edgeever-workspace-editor {
+  html[data-ee-lg-active="true"] .edgeever-workspace-editor,
+  html[data-ee-lg-active="true"] #root aside[class*="bg-card"] > div[class*="bg-card"],
+  html[data-ee-lg-active="true"] .ProseMirror .tableWrapper,
+  html[data-ee-lg-active="true"] .ProseMirror blockquote,
+  html[data-ee-lg-active="true"] .ProseMirror pre,
+  html[data-ee-lg-active="true"] .ProseMirror .edgeever-code-source {
     backdrop-filter: none !important;
     background: Canvas !important;
     color: CanvasText !important;

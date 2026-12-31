@@ -98,7 +98,7 @@ describe("EdgeEver Plugin API v2 manifest & pure achromatic glass styles contrac
     expect(manifest.entry).toBe("./main.js");
     expect(manifest.id).toMatch(/^[a-z0-9]+(?:[._-][a-z0-9]+)+$/);
     expect(manifest.id.startsWith("org.edgeever.")).toBe(false);
-    expect(manifest.version).toBe("4.0.1");
+    expect(manifest.version).toBe("4.0.2");
     expect(manifest.version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
     expect(manifest.platforms).toEqual(["web", "desktop"]);
     expect(manifest.themeApiVersion).toBeUndefined();

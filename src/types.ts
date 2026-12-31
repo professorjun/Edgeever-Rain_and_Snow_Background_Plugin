@@ -64,6 +64,26 @@ export function parseGlassOpacity(raw: unknown, fallback: number): number {
   return Math.max(0, Math.min(85, Math.round(num)));
 }
 
+export const TEXT_BG_OPACITY_PRESETS: Record<"clear" | "veil" | "paper", number> = {
+  clear: 0,
+  veil: 35,
+  paper: 70,
+};
+
+/**
+ * Safely parses `note_text_bg_opacity` (0%–90%) for the dedicated note reading-surface backdrop.
+ */
+export function parseNoteTextBgOpacity(raw: unknown, fallback = 0): number {
+  const num =
+    typeof raw === "number"
+      ? raw
+      : typeof raw === "string" && raw.trim() !== ""
+        ? Number(raw.trim())
+        : Number.NaN;
+  if (!Number.isFinite(num)) return Math.max(0, Math.min(90, Math.round(fallback)));
+  return Math.max(0, Math.min(90, Math.round(num)));
+}
+
 export interface LiquidGlassSettings {
   surfaceMode: SurfaceMode;
   refractionStrength: RefractionStrength;
@@ -79,6 +99,7 @@ export interface LiquidGlassSettings {
   objectWidgetSize: ObjectWidgetSize;
   glassClarity: GlassClarity;
   glassOpacity: number;
+  noteTextBgOpacity: number;
   opticalScan: boolean;
   desktopWindowMaterial: boolean;
   desktopMaterialMode: DesktopMaterialMode;
@@ -108,6 +129,7 @@ export const DEFAULT_SETTINGS: LiquidGlassSettings = {
   objectWidgetSize: "md",
   glassClarity: "ultra-clear",
   glassOpacity: 0,
+  noteTextBgOpacity: 0,
   opticalScan: false,
   desktopWindowMaterial: false,
   desktopMaterialMode: "none",

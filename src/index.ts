@@ -1,5 +1,5 @@
 /**
- * EdgeEver Liquid Glass Appearance Plugin (v4.0.1)
+ * EdgeEver Liquid Glass Appearance Plugin (v4.0.2)
  * - Clean colorless Liquid Glass + custom background import
  * - 5-way mutually exclusive window atmosphere: Off, Codrops Rain, Bokeh Snow,
  *   7-Pass Sumi-e Navier-Stokes Fluid, and 2D Wave Equation Ripples
@@ -29,6 +29,7 @@ import {
   CLARITY_OPACITY_PRESETS,
   DEFAULT_SETTINGS,
   parseGlassOpacity,
+  parseNoteTextBgOpacity,
   type AppearanceMode,
   type AtmosphereEffect,
   type CustomBackgroundConfig,
@@ -126,6 +127,7 @@ async function loadSettings(context: PluginContext): Promise<LiquidGlassSettings
     objectWidgetSize,
     glassClarity,
     glassOpacity,
+    noteTextBgOpacity,
     opticalScan,
     desktopWindowMaterial,
     desktopMaterialMode,
@@ -153,6 +155,7 @@ async function loadSettings(context: PluginContext): Promise<LiquidGlassSettings
     context.settings.get("object_widget_size").catch(() => null),
     context.settings.get("glass_clarity").catch(() => null),
     context.settings.get("glass_opacity").catch(() => null),
+    context.settings.get("note_text_bg_opacity").catch(() => null),
     context.settings.get("optical_scan").catch(() => null),
     context.settings.get("desktop_window_material").catch(() => null),
     context.settings.get("desktop_material_mode").catch(() => null),
@@ -240,6 +243,7 @@ async function loadSettings(context: PluginContext): Promise<LiquidGlassSettings
         : DEFAULT_SETTINGS.objectWidgetSize,
     glassClarity: resolvedClarity,
     glassOpacity: resolvedOpacity,
+    noteTextBgOpacity: parseNoteTextBgOpacity(noteTextBgOpacity, DEFAULT_SETTINGS.noteTextBgOpacity),
     opticalScan: typeof opticalScan === "boolean" ? opticalScan : DEFAULT_SETTINGS.opticalScan,
     desktopWindowMaterial: resolvedMaterialMode !== "none",
     desktopMaterialMode: resolvedMaterialMode,
@@ -491,6 +495,7 @@ const plugin: EdgeEverPlugin = {
         ["objectWidgetSize", "object_widget_size"],
         ["glassClarity", "glass_clarity"],
         ["glassOpacity", "glass_opacity"],
+        ["noteTextBgOpacity", "note_text_bg_opacity"],
         ["opticalScan", "optical_scan"],
         ["desktopWindowMaterial", "desktop_window_material"],
         ["desktopMaterialMode", "desktop_material_mode"],
@@ -672,6 +677,10 @@ const plugin: EdgeEverPlugin = {
         onPatchSettings: patchSettings,
         onPreviewOpacity: (opacity) => {
           settings = { ...settings, glassOpacity: clamp(Math.round(opacity), 0, 85) };
+          enhancer.update(settings, env);
+        },
+        onPreviewNoteTextBgOpacity: (opacity) => {
+          settings = { ...settings, noteTextBgOpacity: clamp(Math.round(opacity), 0, 90) };
           enhancer.update(settings, env);
         },
         onOpenBackgroundWindow: () => {
