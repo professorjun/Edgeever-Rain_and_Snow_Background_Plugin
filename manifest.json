@@ -2,7 +2,7 @@
   "type": "plugin",
   "id": "com.stylekit.edgeever.liquid-glass",
   "name": "Liquid Glass Appearance",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "apiVersion": "2",
   "settingsUi": "host",
   "description": "Clean colorless Liquid Glass for EdgeEver with custom background import, Codrops raindrops, bokeh snow, stackable pointer trail effects (7-pass Sumi-e Navier-Stokes ink fluid & 2D wave ripples), 5 WebGPU/TSL 3D floating widgets, and 0%-85% glass opacity.",

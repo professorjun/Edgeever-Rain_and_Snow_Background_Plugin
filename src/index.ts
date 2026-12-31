@@ -1,5 +1,5 @@
 /**
- * EdgeEver Liquid Glass Appearance Plugin (v4.0.0)
+ * EdgeEver Liquid Glass Appearance Plugin (v4.0.1)
  * - Clean colorless Liquid Glass + custom background import
  * - 5-way mutually exclusive window atmosphere: Off, Codrops Rain, Bokeh Snow,
  *   7-Pass Sumi-e Navier-Stokes Fluid, and 2D Wave Equation Ripples
